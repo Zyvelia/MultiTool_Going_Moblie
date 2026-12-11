@@ -50,6 +50,12 @@ def main() -> None:
         "\t<string>Pick photos to send to your PC via Quick Send.</string>\n",
     )
 
+    text = _insert_after_dict_open(
+        text,
+        "\t<key>NSCameraUsageDescription</key>\n"
+        "\t<string>Scan a one-time ZMT desktop pairing QR code.</string>\n",
+    )
+
     PLIST.write_text(text, encoding="utf-8")
     print(f"Patched {PLIST}")
 

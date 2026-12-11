@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/live_server_client.dart';
 import 'live_music_screen.dart';
@@ -61,8 +62,8 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
       if (!mounted) return;
       if (raw != null) {
         final saved = jsonDecode(raw) as Map<String, dynamic>;
-        final client = LiveServerClient(saved['url'] as String, saved['token'] as String);
-        _url.text = client.base.toString();
+        final client = LiveServerClient.restore(saved);
+        _url.text = client.address.toString();
         setState(() { _client = client; _paired = true; });
         _schedule(Duration.zero);
       }
@@ -93,9 +94,52 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
   String _message(Object e) {
     if (e is FormatException) return e.message;
     if (e is LiveServerException) return e.message;
-    if (e is HandshakeException) return 'HTTPS certificate verification failed. Check the trusted certificate and IP match. No HTTP fallback.';
+    if (e is HandshakeException) return 'HTTPS certificate verification failed. Check the trusted IP-SAN certificate. No HTTP fallback.';
     if (e is TimeoutException) return 'Connection timed out. Check Tailscale, PC listener and Windows firewall.';
     return 'Cannot reach ZMT. Check Tailscale on both devices, the server URL, and Windows firewall permissions.';
+  }
+
+  Future<void> _scanPairingQr() async {
+    if (_busy || _paired || _client != null) return;
+    FocusScope.of(context).unfocus();
+    setState(() { _busy = true; _error = null; });
+    try {
+      var returned = false;
+      final raw = await Navigator.of(context).push<String>(MaterialPageRoute(
+        builder: (scannerContext) => Scaffold(
+          appBar: AppBar(title: const Text('Scan ZMT pairing QR')),
+          body: Column(children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text(
+              'Scan the one-time QR shown in desktop Live Server. Not the Remote Hub browser invitation.')),
+            Expanded(child: MobileScanner(onDetect: (capture) {
+              if (returned || !scannerContext.mounted ||
+                  ModalRoute.of(scannerContext)?.isCurrent != true) return;
+              for (final barcode in capture.barcodes) {
+                final value = barcode.rawValue;
+                if (barcode.format != BarcodeFormat.qrCode || value == null) continue;
+                returned = true;
+                Navigator.of(scannerContext).pop(value);
+                return;
+              }
+            })),
+            const Padding(padding: EdgeInsets.all(16), child: Text(
+              'If camera access is denied, allow it in Settings or return and paste the URL and code manually.')),
+          ]),
+        ),
+      ));
+      if (!mounted || raw == null) return;
+      final invite = LiveServerClient.parsePairingQr(raw);
+      setState(() {
+        _url.text = invite['url']!;
+        _code.text = invite['code']!;
+        _showCode = false;
+      });
+      // Explicitly confirm the destination before redeeming the single-use code.
+    } catch (e) {
+      if (mounted) setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _connect({bool pair = false}) async {
@@ -104,13 +148,14 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
     final epoch = ++_epoch;
     setState(() { _busy = true; _error = null; _state = null; });
     try {
-      var client = LiveServerClient(_url.text, _code.text);
+      var client = await LiveServerClient.fromAddress(_url.text, _code.text);
+      if (!mounted || epoch != _epoch) return;
       if (pair) {
         final result = await client.pair();
-        client = LiveServerClient(client.base.toString(), result['token'] as String);
+        client = client.withToken(result['token'] as String);
         if (!mounted || epoch != _epoch) return;
         await _storage.write(key: _pairKey, value: jsonEncode({
-          'url': client.base.toString(), 'token': result['token'],
+          'url': client.address.toString(), 'pin': client.base.toString(), 'token': result['token'],
         }));
         if (!mounted || epoch != _epoch) return;
         setState(() { _paired = true; _client = client; });
@@ -122,7 +167,7 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
       setState(() { _client = client; _state = data; _caps = caps; _failures = 0; _latency = watch.elapsedMilliseconds; _code.clear(); _showCode = false; });
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('live_server_url_v1', client.base.toString());
+        await prefs.setString('live_server_url_v1', client.address.toString());
       } catch (_) { /* Never persist the session code. */ }
     } catch (e) {
       if (mounted && epoch == _epoch) setState(() => _error = _message(e));
@@ -188,8 +233,8 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
       if (!mounted) return;
       if (raw == null) throw const FormatException('No saved pairing. Pair again.');
       final saved = jsonDecode(raw) as Map<String, dynamic>;
-      final client = LiveServerClient(saved['url'] as String, saved['token'] as String);
-      setState(() { _client = client; _url.text = client.base.toString(); _error = null; });
+      final client = LiveServerClient.restore(saved);
+      setState(() { _client = client; _url.text = client.address.toString(); _error = null; });
     } catch (e) {
       if (mounted) setState(() => _error = _message(e));
     } finally {
@@ -259,12 +304,15 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
             Text(data != null ? 'Connected' : connected ? 'Reconnecting' : 'Private connection',
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
-            const Text('Connect both devices to Tailscale. On PC open ZMT → Live Server, select its Tailscale adapter, start the server and copy its URL. Create a one-time pairing code under Paired devices.'),
+            const Text('Connect both devices to Tailscale. On PC open ZMT → Live Server, select its Tailscale adapter, start the server and copy its URL. Create a pairing QR under Paired devices. Scan it below or paste the URL and one-time code manually.'),
             const SizedBox(height: 16),
             if (!connected && !_paired) ...[
+              OutlinedButton.icon(onPressed: _busy ? null : _scanPairingQr,
+                icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan pairing QR')),
+              const SizedBox(height: 12),
               TextField(controller: _url, enabled: !_busy,
                 keyboardType: TextInputType.url, autocorrect: false,
-                decoration: const InputDecoration(labelText: 'Live Server URL', hintText: 'http://100.64.1.23:8790', border: OutlineInputBorder())),
+                decoration: const InputDecoration(labelText: 'Live Server URL', hintText: 'http://device.tailnet.ts.net:8790', border: OutlineInputBorder())),
               const SizedBox(height: 12),
               TextField(controller: _code, enabled: !_busy, obscureText: !_showCode,
                 autocorrect: false, enableSuggestions: false,
@@ -277,7 +325,7 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
                 icon: const Icon(Icons.link), label: Text(_busy ? 'Connecting…' : 'Pair this phone')),
               TextButton(onPressed: _busy ? null : () => _connect(), child: const Text('Connect for this session only')),
             ] else if (connected) ...[
-              Text(_client!.base.toString()),
+              Text(_client!.address.toString()),
               Text('Transport: ${_client!.base.scheme.toUpperCase()} · ${_latency == null ? 'Waiting for response' : '$_latency ms refresh'}'),
               const SizedBox(height: 8),
               OutlinedButton.icon(onPressed: _disconnect, icon: const Icon(Icons.link_off), label: const Text('Disconnect')),

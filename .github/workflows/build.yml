@@ -3,7 +3,7 @@ name: Build Multi Tool Remote
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, zmt-native-pairing-6156]
 
 jobs:
   build-android:
@@ -50,7 +50,7 @@ jobs:
           flutter analyze lib test --no-fatal-infos --no-fatal-warnings
 
       - name: Test mobile catalog
-        run: flutter test test/home_catalog_test.dart test/playback_order_test.dart test/music_widgets_test.dart test/appearance_test.dart test/dashboard_test.dart
+        run: flutter test test/home_catalog_test.dart test/playback_order_test.dart test/music_widgets_test.dart test/appearance_test.dart test/dashboard_test.dart test/live_server_client_test.dart
 
       - name: Patch pub plugin Android Gradle
         run: python3 scripts/patch_android.py --pub-plugins-only
@@ -106,6 +106,7 @@ jobs:
           python3 scripts/patch_ios_pub_plugins.py
           rm -rf _ci_test_android _gradle_probe
           flutter analyze lib test --no-fatal-infos --no-fatal-warnings
+          flutter test test/live_server_client_test.dart
           dart run flutter_launcher_icons
           dart run flutter_native_splash:create
 

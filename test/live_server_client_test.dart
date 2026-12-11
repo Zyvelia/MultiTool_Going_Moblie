@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/services/live_server_client.dart';
 
@@ -17,6 +19,33 @@ void main() {
     ]) {
       expect(() => LiveServerClient.parseAddress(url), throwsFormatException, reason: url);
     }
+  });
+  test('native QR round trip, strict destination checks and pinned credentials', () {
+    final code = List.filled(64, 'a').join();
+    const url = 'http://device.tailnet.ts.net:8790';
+    final qr = jsonEncode({'protocol':1,'url':url,'code':code});
+    final data = LiveServerClient.parsePairingQr(qr);
+    expect(data, {'url':url,'code':code});
+    final endpoint = LiveServerClient.parseEndpoint(url);
+    final pin = LiveServerClient.pinEndpoint(endpoint,[InternetAddress('100.64.1.23')]);
+    final client = LiveServerClient.restore({'url':url,'pin':pin.toString(),'token':code});
+    expect(client.address.toString(),url);
+    expect(client.base.host,'100.64.1.23');
+    expect(client.withToken(code).address.toString(),url);
+    expect(LiveServerClient.restore({'url':pin.toString(),'token':code}).base,pin);
+    for (final answers in <List<InternetAddress>>[
+      [], [InternetAddress('8.8.8.8')], [InternetAddress('127.0.0.1')],
+      [InternetAddress('100.64.1.23'),InternetAddress('100.64.1.24')],
+    ]) {
+      expect(() => LiveServerClient.pinEndpoint(endpoint,answers),throwsFormatException);
+    }
+    for (final bad in ['http://example.com:8790','http://device.tailnet.ts.net:8790/api',
+      'http://127.0.0.1:8790','http://user@device.tailnet.ts.net:8790']) {
+      expect(() => LiveServerClient.parsePairingQr(jsonEncode({'protocol':1,'url':bad,'code':code})),throwsFormatException);
+    }
+    expect(() => LiveServerClient.parsePairingQr('http://device.tailnet.ts.net:8785/#browser'),throwsFormatException);
+    expect(() => LiveServerClient.parsePairingQr(jsonEncode({'protocol':2,'url':url,'code':code})),throwsFormatException);
+    expect(() => LiveServerClient.restore({'url':url,'pin':'http://100.64.1.23:8785','token':code}),throwsFormatException);
   });
   test('rejects malformed session codes', () {
     expect(() => LiveServerClient('http://100.64.1.23:8790', 'abc'), throwsFormatException);
