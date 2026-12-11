@@ -63,7 +63,7 @@ class _LiveExchangeScreenState extends State<LiveExchangeScreen> {
     setState(()=>_busy=true);
     try {
       // Use the selected file's known size before reading into memory.
-      final result = await FilePicker.platform.pickFiles(allowMultiple:false, withReadStream:true, withData:false);
+      final result = await FilePicker.pickFiles(allowMultiple:false, withReadStream:true, withData:false);
       if (result == null || !mounted) return;
       final file = result.files.single;
       if (file.size > LiveServerClient.maxTransfer || file.readStream == null) {
@@ -93,7 +93,7 @@ class _LiveExchangeScreenState extends State<LiveExchangeScreen> {
     try {
       final bytes = await api.download(item['id'] as String);
       if (!mounted) return;
-      final result = await FilePicker.platform.saveFile(
+      final result = await FilePicker.saveFile(
         dialogTitle:'Save received file',fileName:item['name'] as String,
         bytes:Uint8List.fromList(bytes));
       if (mounted) setState(()=>_message=result==null?'Save cancelled.':'File saved.');
