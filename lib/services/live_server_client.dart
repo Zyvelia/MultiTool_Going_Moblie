@@ -224,6 +224,15 @@ class LiveServerClient {
     _get('/api/v1/music/library',query:{'q':query,'offset':'$offset','limit':'50',
       'view':view,'sort':sort,if(group!=null)'group':group});
 
+  Future<Map<String,dynamic>> playlists()=>_get('/api/v1/music/playlists');
+  Future<Map<String,dynamic>> playlistTracks(String id,{String? revision,int offset=0})=>
+      _get('/api/v1/music/playlists/tracks',query:{'id':id,'offset':'$offset','limit':'50',if(revision!=null)'revision':revision});
+  Future<void> editPlaylist(String operation,{String? id,String? revision,String? name,String? track,int? direction})async{
+    await _get('/api/v1/music/playlists/edit',post:true,query:{'op':operation,
+      if(id!=null)'id':id,if(revision!=null)'revision':revision,if(name!=null)'name':name,
+      if(track!=null)'track':track,if(direction!=null)'direction':'$direction'});
+  }
+
   static bool validTrackId(String id) => RegExp(r'^[0-9a-f]{64}$').hasMatch(id);
   Uri musicUri(String id) {
     if (!validTrackId(id)) throw const FormatException('Invalid track ID.');

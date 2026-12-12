@@ -44,3 +44,6 @@ The Home Music card and music notification routing open the paired Mobile Link l
 
 ## Mobile 2.9.0 / desktop 6.1.63
 Music search hides its character counter and displays the server's matching track total. Lazy sliver rows and scroll-triggered pagination reduce artwork and widget work. Artist, album and folder groups and sorting require the desktop music_browse capability. Folder names only are shared; duplicate names are grouped. Bulk downloads page through the selected group/search sequentially, stop on errors or cancellation, preserve completed downloads, and have no storage quota. Existing desktop versions retain song browsing; full group/sort support requires 6.1.63. Physical device testing required.
+
+## Mobile 2.9.2 — shared playlists
+Requires ZMT 6.1.69 / Media Center 3.6.9. Playlists appear in Music when the desktop advertises music_playlists. Existing stream permission reads; existing control permission enables edits. The desktop SQLite library is authoritative; stale revisions are rejected. Refresh retrieves desktop changes. Mobile supports creation, rename, deletion, add, remove, move and whole-playlist download. Offline track copies remain in Downloads; offline editing, automatic download mirroring and offline playlist grouping are not included. No new connection or QR code is required.

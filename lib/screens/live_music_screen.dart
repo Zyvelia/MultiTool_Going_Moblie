@@ -48,7 +48,9 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   String? _group;
   int? _total,_groupTotal;
   int _offset=0,_batchDone=0,_batchTotal=0;
-  bool _browse=false,_bulk=false;
+  bool _browse=false,_bulk=false,_playlists=false,_playlistEdit=false;
+  Map<String,dynamic>? _playlist;
+  bool get _playlistView=>_view=='playlists';
   bool get _groupList=>_tab!=1&&_view!='songs'&&_group==null;
   bool get _downloading=>_bulk||_downloadKey!=null;
   final _art=<String,Future<Uint8List?>>{};
@@ -145,41 +147,47 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       final caps=await client.capabilities();
       final stream=caps['music_streaming']==true,control=caps['remote_actions']==true;
       final browse=caps['music_browse']==true;
+      final playlists=caps['music_playlists']==true;
+      final playlistView=_playlistView&&playlists;
       final state=await client.state();
-      final page=stream?await client.musicLibrary(query:_query,offset:_offset,
-        view:browse?_view:'songs',group:browse?_group:null,sort:browse?_sort:'title'):null;
+      final page=!stream?null:playlistView
+        ?(_group==null?await client.playlists():await client.playlistTracks(_group!,
+          revision:reset?null:_playlist?['revision'] as String?,offset:_offset))
+        :await client.musicLibrary(query:_query,offset:_offset,
+          view:browse&&!_playlistView?_view:'songs',group:browse&&!_playlistView?_group:null,sort:browse?_sort:'title');
       if(!mounted||epoch!=_epoch)return;
       if(!stream&&!_local)await p.stop();
       if(!mounted||epoch!=_epoch)return;
       setState((){
         _stream=stream;_control=control;_artwork=caps['music_artwork']==true;
-        _browse=browse;
-        if(!browse){_view='songs';_group=null;_sort='title';}
+        _browse=browse;_playlists=playlists;_playlistEdit=caps['playlist_edit']==true;
+        if((!browse&&!playlistView)||(_playlistView&&!playlists)){_view='songs';_group=null;_sort='title';_playlist=null;}
         _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
         if(!stream){_songs.clear();_groups.clear();_total=null;_groupTotal=null;_more=false;if(!_local)_current=null;}
         if(page!=null){
-          final isGroups=browse&&_view!='songs'&&_group==null;
-          final rows=page[isGroups?'groups':'songs'];
+          final isGroups=(browse||playlistView)&&_view!='songs'&&_group==null;
+          final rows=page[isGroups?(playlistView?'playlists':'groups'):'songs'];
+          if(playlistView&&page['playlist'] is Map)_playlist=Map<String,dynamic>.from(page['playlist'] as Map);
           if(rows is! List)throw const FormatException('Invalid library response.');
           final batch=rows.whereType<Map>().map((x)=>Map<String,dynamic>.from(x)).toList();
           final target=isGroups?_groups:_songs;
-          final key=isGroups?'name':'id';
+          final key=isGroups&&!playlistView?'name':'id';
           final seen=target.map((x)=>x[key]).toSet();
           target.addAll(batch.where((x)=>x[key] is String&&seen.add(x[key])));
           _offset+=rows.length;
-          _total=page['total'] is int?page['total'] as int:null;
-          _groupTotal=page['group_total'] is int?page['group_total'] as int:null;
+          _total=playlistView&&isGroups?batch.fold<int>(0,(sum,x)=>sum+(x['count'] is int?x['count'] as int:0)):page['total'] is int?page['total'] as int:null;
+          _groupTotal=playlistView&&isGroups?batch.length:page['group_total'] is int?page['group_total'] as int:null;
           _more=page['has_more']==true&&rows.isNotEmpty;
         }else{_error='PC connected, but music sharing is unavailable. Check Media Center and Mobile Link.';}
       });
     }catch(e){if(mounted&&epoch==_epoch)setState((){
-      _error=_message(e);if(reset){_stream=false;_control=false;} _more=false;
+      _error=_playlistView?'Playlist request failed. Refresh to retrieve the latest desktop version. '+_message(e):_message(e);if(reset&&!_playlistView){_stream=false;_control=false;} _more=false;
     });}
     finally{if(mounted&&epoch==_epoch)setState(()=>_busy=false);}
   }
   void _browseTo(String view,{String? group}){
     if(_busy||_opening||_bulk)return;
-    setState((){_view=view;_group=group;});
+    setState((){_view=view;_group=group;_playlist=null;});
     if(_scroll.hasClients)_scroll.jumpTo(0);
     unawaited(_load(reset:true));
   }
@@ -187,7 +195,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final client=api;
     if(client==null||!_stream||_downloading||_busy||_opening)return;
     final view=_group==null?'songs':_view,group=_group,query=_query,sort=_sort;
-    final description=group??(query.isEmpty?'entire library':'current search');
+    final playlistRevision=_playlist?['revision'] as String?;
+    final description=view=='playlists'?(_playlist?['name'] as String? ?? 'playlist'):group??(query.isEmpty?'entire library':'current search');
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Download matching music?'),
       content:Text('Save $description to this phone, including tracks not yet loaded. Existing downloads will be skipped. Available device storage applies.'),
@@ -199,7 +208,9 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     var offset=0;
     try{
       while(mounted&&!_cancel){
-        final page=await client.musicLibrary(query:query,offset:offset,view:view,group:group,sort:sort);
+        final page=view=='playlists'&&group!=null
+          ?await client.playlistTracks(group,revision:playlistRevision,offset:offset)
+          :await client.musicLibrary(query:query,offset:offset,view:view,group:group,sort:sort);
         if(!mounted||_cancel)break;
         final rows=page['songs'];
         if(rows is! List)throw const FormatException('Invalid library response.');
@@ -227,6 +238,80 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         if(mounted)setState((){_bulk=false;_downloadKey=null;});
       }
     }
+  }
+  Future<String?> _playlistName(String title,{String initial=''}) async{
+    final controller=TextEditingController(text:initial);
+    try{
+      return await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:Text(title),content:TextField(controller:controller,maxLength:80,autofocus:true,
+          decoration:const InputDecoration(labelText:'Playlist name')),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,controller.text.trim()),child:const Text('Save'))]));
+    }finally{controller.dispose();}
+  }
+  Future<void> _editPlaylist(String op,{Map<String,dynamic>? item,String? name,String? track,int? direction})async{
+    final client=api;
+    if(client==null||!_playlistEdit||_busy||_opening||_downloading)return;
+    setState((){_opening=true;_error=null;});
+    try{
+      await client.editPlaylist(op,id:item?['id'] as String?,revision:item?['revision'] as String?,
+        name:name,track:track,direction:direction);
+      if(mounted&&op=='delete'){setState((){_group=null;_playlist=null;});}
+    }catch(e){if(mounted)setState(()=>_error='Playlist edit not confirmed. Refresh and retry. '+_message(e));}
+    finally{if(mounted)setState(()=>_opening=false);}
+    if(mounted&&_playlistView)await _load(reset:true);
+  }
+  Future<void> _createPlaylist()async{
+    final name=await _playlistName('New playlist');
+    if(mounted&&name!=null&&name.isNotEmpty)await _editPlaylist('create',name:name);
+  }
+  Future<void> _playlistAction(String action,Map<String,dynamic> item)async{
+    if(action=='rename'){
+      final name=await _playlistName('Rename playlist',initial:item['name'] as String? ?? '');
+      if(mounted&&name!=null&&name.isNotEmpty)await _editPlaylist('rename',item:item,name:name);
+    }else if(action=='delete'){
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Delete playlist?'),content:const Text('Remove the playlist on the PC and phone. Music files and downloaded copies are kept.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Delete'))]));
+      if(mounted&&yes==true)await _editPlaylist('delete',item:item);
+    }
+  }
+  Future<void> _addToPlaylist(Map<String,dynamic> song)async{
+    final client=api;
+    if(client==null||!_playlistEdit||_opening||_busy||_downloading)return;
+    Map<String,dynamic>? picked;
+    try{
+      final data=await client.playlists();
+      if(!mounted)return;
+      final rows=(data['playlists'] as List).whereType<Map>().map((x)=>Map<String,dynamic>.from(x)).toList();
+      picked=await showDialog<Map<String,dynamic>>(context:context,builder:(ctx)=>SimpleDialog(
+        title:const Text('Add to playlist'),
+        children:[if(rows.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('Create a playlist first.')),
+          for(final row in rows)SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,row),child:Text(row['name'] as String))]));
+    }catch(e){if(mounted)setState(()=>_error=_message(e));return;}
+    if(mounted&&picked!=null)await _editPlaylist('add',item:picked,track:song['id'] as String);
+  }
+  Widget _trackActions(Map<String,dynamic> song){
+    return PopupMenuButton<String>(tooltip:'Track actions',enabled:!_opening&&!_busy&&!_downloading,
+      onSelected:(action)async{
+        if(action=='download'){await _download(song);return;}
+        if(action=='add'){await _addToPlaylist(song);return;}
+        final item=_playlist;
+        if(item!=null&&_playlistView){
+          await _editPlaylist(action=='remove'?'remove':'move',item:item,track:song['id'] as String,
+            direction:action=='up'?-1:action=='down'?1:null);
+        }
+      },
+      itemBuilder:(_)=>[
+        if(_saved(song)==null)const PopupMenuItem(value:'download',child:Text('Download')),
+        if(_playlistEdit)const PopupMenuItem(value:'add',child:Text('Add to playlist')),
+        if(_playlistEdit&&_playlistView&&_playlist!=null)...[
+          const PopupMenuItem(value:'up',child:Text('Move up')),
+          const PopupMenuItem(value:'down',child:Text('Move down')),
+          const PopupMenuItem(value:'remove',child:Text('Remove from playlist')),
+        ],
+      ]);
   }
   Map<String,dynamic>? _saved(Map<String,dynamic> song){
     final client=api,id=song['id'];
@@ -367,17 +452,19 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         ]),
       ]))),
       if(!offline&&_stream)...[
-        TextField(controller:_search,maxLength:200,enabled:!_busy&&!_bulk,
+        if(!_playlistView)TextField(controller:_search,maxLength:200,enabled:!_busy&&!_bulk,
           buildCounter:(context,{required currentLength,required isFocused,required maxLength})=>null,
           textInputAction:TextInputAction.search,onSubmitted:(_)=>_load(reset:true),
           decoration:InputDecoration(labelText:'Search PC library',suffixIcon:IconButton(onPressed:_busy||_bulk?null:()=>_load(reset:true),icon:const Icon(Icons.search)))),
-        if(_browse)...[
-          Wrap(spacing:6,children:[for(final v in const ['songs','artists','albums','folders'])
+        if(_browse||_playlists)...[
+          Wrap(spacing:6,children:[for(final v in ['songs',if(_browse)...['artists','albums','folders'],if(_playlists)'playlists'])
             ChoiceChip(label:Text(v[0].toUpperCase()+v.substring(1)),selected:_view==v,
               onSelected:_busy||_opening||_bulk?null:(_)=>_browseTo(v))]),
           if(_group!=null)TextButton.icon(onPressed:_busy||_bulk?null:()=>_browseTo(_view),
-            icon:const Icon(Icons.arrow_back),label:Text(_group!)),
-          if(!_groupList)DropdownButton<String>(value:_sort,isExpanded:true,
+            icon:const Icon(Icons.arrow_back),label:Text(_playlistView?(_playlist?['name'] as String? ?? 'Playlist'):_group!)),
+          if(_playlistView&&_group==null&&_playlistEdit)OutlinedButton.icon(onPressed:_busy||_opening||_downloading?null:_createPlaylist,icon:const Icon(Icons.add),label:const Text('New playlist')),
+          if(_playlistView)const Text('Shared desktop playlists · refresh after PC edits'),
+          if(!_groupList&&!_playlistView)DropdownButton<String>(value:_sort,isExpanded:true,
             items:const [DropdownMenuItem(value:'title',child:Text('Title A–Z')),
               DropdownMenuItem(value:'title_desc',child:Text('Title Z–A')),
               DropdownMenuItem(value:'artist',child:Text('Artist')),
@@ -394,19 +481,19 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         final song=items[index];
         if(_groupList)return Card(child:ListTile(leading:const Icon(Icons.folder_outlined),
           title:Text('${song['name']}'),subtitle:Text('${song['count']} tracks'),
-          trailing:const Icon(Icons.chevron_right),onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song['name'] as String)));
+          trailing:_playlistView&&_playlistEdit?PopupMenuButton<String>(enabled:!_busy&&!_opening&&!_downloading,onSelected:(action)=>_playlistAction(action,song),itemBuilder:(_)=>const [PopupMenuItem(value:'rename',child:Text('Rename')),PopupMenuItem(value:'delete',child:Text('Delete playlist'))]):const Icon(Icons.chevron_right),onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song[_playlistView?'id':'name'] as String)));
         return Card(child:ListTile(
           leading:_cover(song),title:Text('${song['title']??'Track'}'),
           subtitle:Text('${song['artist']??''} · ${song['album']??''}${song['legacyId'] is int?' · Previous download':''}'),
           enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
           trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloading?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
-            _saved(song)!=null?const Icon(Icons.check_circle_outline):
+            _playlistEdit?_trackActions(song):_saved(song)!=null?const Icon(Icons.check_circle_outline):
             IconButton(tooltip:'Save for offline playback',onPressed:_stream&&!_downloading?()=>_download(song):null,icon:const Icon(Icons.download)),
         ));
       },childCount:items.length))),
     SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
       if(!offline&&_more)OutlinedButton(onPressed:_busy||_bulk?null:()=>_load(reset:false),child:const Text('Load more')),
-      if(items.isEmpty&&!_busy)Text(offline?'No offline tracks saved. Download songs from Library.':'No tracks available. Open Media Center and refresh.'),
+      if(items.isEmpty&&!_busy)Text(offline?'No offline tracks saved. Download songs from Library.':_playlistView?'No playlists or tracks in this view.':'No tracks available. Open Media Center and refresh.'),
       if(_busy||_opening)const Center(child:CircularProgressIndicator()),
       const SizedBox(height:12),
       const Text('Downloads retain original audio and metadata. Covers are saved on this phone. No app-imposed storage or track size limit; available device storage applies. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
