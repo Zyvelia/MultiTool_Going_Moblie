@@ -219,8 +219,10 @@ class LiveServerClient {
     return data;
   }
 
-  Future<Map<String, dynamic>> musicLibrary({String query = '', int offset = 0}) =>
-      _get('/api/v1/music/library', query: {'q': query, 'offset': '$offset', 'limit': '50'});
+  Future<Map<String, dynamic>> musicLibrary({String query='',int offset=0,
+      String view='songs',String? group,String sort='title'}) =>
+    _get('/api/v1/music/library',query:{'q':query,'offset':'$offset','limit':'50',
+      'view':view,'sort':sort,if(group!=null)'group':group});
 
   static bool validTrackId(String id) => RegExp(r'^[0-9a-f]{64}$').hasMatch(id);
   Uri musicUri(String id) {

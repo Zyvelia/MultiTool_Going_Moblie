@@ -41,7 +41,16 @@ class LiveMusicScreen extends StatefulWidget {
 }
 class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingObserver{
   final _search=TextEditingController(),_cache=LiveMusicCache();
-  final _songs=<Map<String,dynamic>>[];
+  final _songs=<Map<String,dynamic>>[],_groups=<Map<String,dynamic>>[];
+  final _scroll=ScrollController();
+  Map<String,Map<String,dynamic>> _savedByKey={};
+  String _view='songs',_sort='title',_query='';
+  String? _group;
+  int? _total,_groupTotal;
+  int _offset=0,_batchDone=0,_batchTotal=0;
+  bool _browse=false,_bulk=false;
+  bool get _groupList=>_tab!=1&&_view!='songs'&&_group==null;
+  bool get _downloading=>_bulk||_downloadKey!=null;
   final _art=<String,Future<Uint8List?>>{};
   List<Map<String,dynamic>> _downloads=[];
   Map<String,dynamic>? _current,_media;
@@ -57,6 +66,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   void initState(){
     super.initState();WidgetsBinding.instance.addObserver(this);
     if(api==null)_tab=1;
+    _scroll.addListener(_nearEnd);
     unawaited(_refreshCache());unawaited(_load(reset:true));
     _timer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_status()));
   }
@@ -91,7 +101,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       }
     }catch(_){if(mounted)setState(()=>_error='Some previous offline downloads could not be read.');}
     list.sort((a,b)=>'${a['title']}'.toLowerCase().compareTo('${b['title']}'.toLowerCase()));
-    if(mounted)setState(()=>_downloads=list);
+    if(mounted)setState((){_downloads=list;_savedByKey={for(final x in list) x['key'] as String:x};});
   }
   Future<void> _status()async{
     final client=api;
@@ -107,47 +117,122 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       setState((){
         _stream=granted;_control=caps['remote_actions']==true;_artwork=caps['music_artwork']==true;
         _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
-        if(!granted){_songs.clear();_more=false;_art.clear();if(!_local)_current=null;}
+        if(!granted){_songs.clear();_groups.clear();_total=null;_groupTotal=null;_more=false;_art.clear();if(!_local)_current=null;}
       });
       if(recovered&&mounted&&epoch==_epoch)await _load(reset:true);
     }catch(e){
       if(!mounted||epoch!=_epoch)return;
       if(!_local){try{await p.stop();}catch(_){}}
       if(mounted&&epoch==_epoch)setState((){
-        _stream=false;_control=false;_artwork=false;_media=null;_songs.clear();_more=false;
+        _stream=false;_control=false;_artwork=false;_media=null;_songs.clear();_groups.clear();_total=null;_groupTotal=null;_more=false;
         _art.clear();if(!_local)_current=null;_error=_message(e);
       });
     }finally{_statusBusy=false;}
   }
+  void _nearEnd(){
+    if(!mounted||!_foreground||_tab==1||_busy||_opening||_bulk||!_more||!_scroll.hasClients)return;
+    if(_scroll.position.extentAfter<480)unawaited(_load(reset:false));
+  }
   Future<void> _load({required bool reset})async{
-    final client=api;if(client==null||_busy||_opening)return;
+    final client=api;if(client==null||_busy||_opening||_bulk||(!reset&&!_more))return;
     final epoch=++_epoch;
-    setState((){_busy=true;_error=null;if(reset){_songs.clear();_more=false;_art.clear();}});
+    setState((){
+      _busy=true;_error=null;
+      if(reset){_songs.clear();_groups.clear();_offset=0;_total=null;_groupTotal=null;
+        _more=false;_art.clear();_query=_search.text.trim();}
+    });
     try{
       final caps=await client.capabilities();
       final stream=caps['music_streaming']==true,control=caps['remote_actions']==true;
+      final browse=caps['music_browse']==true;
       final state=await client.state();
-      final page=stream?await client.musicLibrary(query:_search.text.trim(),offset:_songs.length):null;
+      final page=stream?await client.musicLibrary(query:_query,offset:_offset,
+        view:browse?_view:'songs',group:browse?_group:null,sort:browse?_sort:'title'):null;
       if(!mounted||epoch!=_epoch)return;
       if(!stream&&!_local)await p.stop();
       if(!mounted||epoch!=_epoch)return;
       setState((){
         _stream=stream;_control=control;_artwork=caps['music_artwork']==true;
+        _browse=browse;
+        if(!browse){_view='songs';_group=null;_sort='title';}
         _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
-        if(!stream){_songs.clear();_more=false;if(!_local)_current=null;}
+        if(!stream){_songs.clear();_groups.clear();_total=null;_groupTotal=null;_more=false;if(!_local)_current=null;}
         if(page!=null){
-          _songs.addAll((page['songs'] as List).whereType<Map>().map((x)=>Map<String,dynamic>.from(x)));
-          _more=page['has_more']==true;
-        }else{_error='PC connected, but music sharing is unavailable. Check Media Center is installed and Mobile Link permissions are enabled.';}
+          final isGroups=browse&&_view!='songs'&&_group==null;
+          final rows=page[isGroups?'groups':'songs'];
+          if(rows is! List)throw const FormatException('Invalid library response.');
+          final batch=rows.whereType<Map>().map((x)=>Map<String,dynamic>.from(x)).toList();
+          final target=isGroups?_groups:_songs;
+          final key=isGroups?'name':'id';
+          final seen=target.map((x)=>x[key]).toSet();
+          target.addAll(batch.where((x)=>x[key] is String&&seen.add(x[key])));
+          _offset+=rows.length;
+          _total=page['total'] is int?page['total'] as int:null;
+          _groupTotal=page['group_total'] is int?page['group_total'] as int:null;
+          _more=page['has_more']==true&&rows.isNotEmpty;
+        }else{_error='PC connected, but music sharing is unavailable. Check Media Center and Mobile Link.';}
       });
-    }catch(e){if(mounted&&epoch==_epoch)setState((){_stream=false;_control=false;_error=_message(e);});}
+    }catch(e){if(mounted&&epoch==_epoch)setState((){
+      _error=_message(e);if(reset){_stream=false;_control=false;} _more=false;
+    });}
     finally{if(mounted&&epoch==_epoch)setState(()=>_busy=false);}
+  }
+  void _browseTo(String view,{String? group}){
+    if(_busy||_opening||_bulk)return;
+    setState((){_view=view;_group=group;});
+    if(_scroll.hasClients)_scroll.jumpTo(0);
+    unawaited(_load(reset:true));
+  }
+  Future<void> _downloadMatching()async{
+    final client=api;
+    if(client==null||!_stream||_downloading||_busy||_opening)return;
+    final view=_group==null?'songs':_view,group=_group,query=_query,sort=_sort;
+    final description=group??(query.isEmpty?'entire library':'current search');
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Download matching music?'),
+      content:Text('Save $description to this phone, including tracks not yet loaded. Existing downloads will be skipped. Available device storage applies.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+      FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Download'))]));
+    if(yes!=true||!mounted||_downloading||_busy||!_stream)return;
+    _cancel=false;
+    setState((){_bulk=true;_batchDone=0;_batchTotal=_total??0;_progress=0;_error=null;});
+    var offset=0;
+    try{
+      while(mounted&&!_cancel){
+        final page=await client.musicLibrary(query:query,offset:offset,view:view,group:group,sort:sort);
+        if(!mounted||_cancel)break;
+        final rows=page['songs'];
+        if(rows is! List)throw const FormatException('Invalid library response.');
+        if(page['total'] is int)setState(()=>_batchTotal=page['total'] as int);
+        for(final raw in rows){
+          if(!mounted||_cancel)break;
+          if(raw is! Map)continue;
+          final song=Map<String,dynamic>.from(raw);
+          final id=song['id'];
+          if(id is! String||!LiveServerClient.validTrackId(id))continue;
+          if(_saved(song)==null){
+            setState((){_downloadKey=id;_progress=0;});
+            await _cache.save(client,song,progress:(v){if(mounted)setState(()=>_progress=v);},
+              cancelled:()=>!mounted||_cancel);
+          }
+          if(mounted)setState(()=>_batchDone++);
+        }
+        offset+=rows.length;
+        if(rows.isEmpty||page['has_more']!=true)break;
+      }
+    }catch(e){if(mounted&&!_cancel)setState(()=>_error=_message(e));}
+    finally{
+      if(mounted){
+        await _refreshCache();
+        if(mounted)setState((){_bulk=false;_downloadKey=null;});
+      }
+    }
   }
   Map<String,dynamic>? _saved(Map<String,dynamic> song){
     final client=api,id=song['id'];
     if(client==null||id is! String||!LiveServerClient.validTrackId(id))return null;
     final key=client.musicCacheKey(id);
-    for(final item in _downloads){if(item['key']==key)return item;}return null;
+    return _savedByKey[key];
   }
   Widget _cover(Map<String,dynamic> song,{double size=50}){
     final local=song['artPath']??_saved(song)?['artPath'];
@@ -197,7 +282,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     }finally{if(mounted)setState(()=>_opening=false);}
   }
   Future<void> _download(Map<String,dynamic> song)async{
-    final client=api,id=song['id'];if(client==null||!_stream||_downloadKey!=null||id is! String)return;
+    final client=api,id=song['id'];if(client==null||!_stream||_downloading||id is! String)return;
     _cancel=false;setState((){_downloadKey=id;_progress=0;_error=null;});
     try{
       await _cache.save(client,song,progress:(v){if(mounted)setState(()=>_progress=v);},
@@ -207,7 +292,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     finally{if(mounted)setState(()=>_downloadKey=null);}
   }
   Future<void> _remove(Map<String,dynamic> song)async{
-    if(_downloadKey!=null||_opening)return;
+    if(_downloading||_opening)return;
     if(_local&&_current?['key']==song['key']){
       await p.stop();if(!mounted)return;setState(()=>_current=null);
     }
@@ -229,28 +314,30 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   double _num(Object? n)=>n is num&&n.isFinite&&n>=0?n.toDouble():0;
   String _clock(double n){final s=n.toInt();return '${s~/60}:${(s%60).toString().padLeft(2,'0')}';}
   @override
-  void dispose(){++_epoch;_cancel=true;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);_search.dispose();super.dispose();}
+  void dispose(){++_epoch;_cancel=true;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);_search.dispose();_scroll.dispose();super.dispose();}
   @override
   Widget build(BuildContext context){
     final duration=_num(_media?['duration']),position=_num(_media?['position']).clamp(0.0,_num(_media?['duration'])).toDouble();
-    final offline=_tab==1,items=offline?_downloads:_songs;
+    final offline=_tab==1,items=offline?_downloads:(_groupList?_groups:_songs);
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
     return Scaffold(appBar:AppBar(title:const Text('Music'),actions:[
-      IconButton(tooltip:'Refresh',onPressed:_busy||_opening?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
-    ]),body:ListView(padding:const EdgeInsets.all(16),children:[
+      IconButton(tooltip:'Refresh',onPressed:_busy||_opening||_bulk?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
+    ]),body:CustomScrollView(controller:_scroll,slivers:[SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
       SegmentedButton<int>(segments:const[
         ButtonSegment(value:0,label:Text('Library'),icon:Icon(Icons.library_music)),
         ButtonSegment(value:1,label:Text('Downloads'),icon:Icon(Icons.download)),
         ButtonSegment(value:2,label:Text('PC'),icon:Icon(Icons.computer)),
-      ],selected:{_tab},onSelectionChanged:_opening?null:(v)async{
+      ],selected:{_tab},onSelectionChanged:_opening||_busy||_bulk?null:(v)async{
         if(v.first==2){await p.stop();if(!mounted)return;}
         setState(()=>_tab=v.first);
       }),
       const SizedBox(height:12),
       Text(offline?'${_downloads.length} saved · ${(bytes/(1024*1024)).toStringAsFixed(1)} MiB':
         api==null?'Pair from Mobile Link on the home screen. Saved downloads work without pairing.':_stream?'Desktop library connected':'Desktop library unavailable'),
+      if(!offline&&_total!=null)Text(_groupList?'$_groupTotal groups · $_total tracks':'$_total tracks · ${_songs.length} loaded'),
       if(_error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
-      if(_downloadKey!=null)...[
+      if(_downloading)...[
+        if(_bulk)Text('Download batch: $_batchDone / $_batchTotal processed'),
         LinearProgressIndicator(value:_progress),
         TextButton(onPressed:(){_cancel=true;},child:Text('Cancel download · ${(_progress*100).round()}%')),
       ],
@@ -279,21 +366,51 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
             icon:Icon({'previous':Icons.skip_previous,'play':Icons.play_arrow,'pause':Icons.pause,'next':Icons.skip_next}[action])),
         ]),
       ]))),
-      if(!offline&&_stream)TextField(controller:_search,maxLength:200,textInputAction:TextInputAction.search,
-        onSubmitted:(_)=>_load(reset:true),decoration:InputDecoration(labelText:'Search PC library',suffixIcon:IconButton(onPressed:()=>_load(reset:true),icon:const Icon(Icons.search)))),
-      for(final song in items)Card(child:ListTile(
-        leading:_cover(song),title:Text('${song['title']??'Track'}'),subtitle:Text('${song['artist']??''} · ${song['album']??''}${song['legacyId'] is int ? ' · Previous download' : ''}'),
-        enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
-        trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloadKey!=null?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
-          _saved(song)!=null?const Icon(Icons.check_circle_outline):
-          IconButton(tooltip:'Save for offline playback',onPressed:_stream&&_downloadKey==null?()=>_download(song):null,icon:const Icon(Icons.download)),
-      )),
-      if(!offline&&_more)OutlinedButton(onPressed:_busy?null:()=>_load(reset:false),child:const Text('Load more')),
+      if(!offline&&_stream)...[
+        TextField(controller:_search,maxLength:200,enabled:!_busy&&!_bulk,
+          buildCounter:(context,{required currentLength,required isFocused,required maxLength})=>null,
+          textInputAction:TextInputAction.search,onSubmitted:(_)=>_load(reset:true),
+          decoration:InputDecoration(labelText:'Search PC library',suffixIcon:IconButton(onPressed:_busy||_bulk?null:()=>_load(reset:true),icon:const Icon(Icons.search)))),
+        if(_browse)...[
+          Wrap(spacing:6,children:[for(final v in const ['songs','artists','albums','folders'])
+            ChoiceChip(label:Text(v[0].toUpperCase()+v.substring(1)),selected:_view==v,
+              onSelected:_busy||_opening||_bulk?null:(_)=>_browseTo(v))]),
+          if(_group!=null)TextButton.icon(onPressed:_busy||_bulk?null:()=>_browseTo(_view),
+            icon:const Icon(Icons.arrow_back),label:Text(_group!)),
+          if(!_groupList)DropdownButton<String>(value:_sort,isExpanded:true,
+            items:const [DropdownMenuItem(value:'title',child:Text('Title A–Z')),
+              DropdownMenuItem(value:'title_desc',child:Text('Title Z–A')),
+              DropdownMenuItem(value:'artist',child:Text('Artist')),
+              DropdownMenuItem(value:'album',child:Text('Album')),
+              DropdownMenuItem(value:'duration',child:Text('Longest first'))],
+            onChanged:_busy||_opening||_bulk?null:(v){if(v!=null){setState(()=>_sort=v);_load(reset:true);}}),
+        ],
+        if(!_groupList)OutlinedButton.icon(onPressed:_downloading||_busy||_opening?null:_downloadMatching,
+          icon:const Icon(Icons.download_for_offline),label:const Text('Download all matching tracks')),
+      ],
+    ]))),
+    SliverPadding(padding:const EdgeInsets.symmetric(horizontal:16),sliver:SliverList(
+      delegate:SliverChildBuilderDelegate((context,index){
+        final song=items[index];
+        if(_groupList)return Card(child:ListTile(leading:const Icon(Icons.folder_outlined),
+          title:Text('${song['name']}'),subtitle:Text('${song['count']} tracks'),
+          trailing:const Icon(Icons.chevron_right),onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song['name'] as String)));
+        return Card(child:ListTile(
+          leading:_cover(song),title:Text('${song['title']??'Track'}'),
+          subtitle:Text('${song['artist']??''} · ${song['album']??''}${song['legacyId'] is int?' · Previous download':''}'),
+          enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
+          trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloading?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
+            _saved(song)!=null?const Icon(Icons.check_circle_outline):
+            IconButton(tooltip:'Save for offline playback',onPressed:_stream&&!_downloading?()=>_download(song):null,icon:const Icon(Icons.download)),
+        ));
+      },childCount:items.length))),
+    SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
+      if(!offline&&_more)OutlinedButton(onPressed:_busy||_bulk?null:()=>_load(reset:false),child:const Text('Load more')),
       if(items.isEmpty&&!_busy)Text(offline?'No offline tracks saved. Download songs from Library.':'No tracks available. Open Media Center and refresh.'),
       if(_busy||_opening)const Center(child:CircularProgressIndicator()),
       const SizedBox(height:12),
       const Text('Downloads retain original audio and metadata. Covers are saved on this phone. No app-imposed storage or track size limit; available device storage applies. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
-    ]));
+    ]))),]));
   }
 }
 class _RemoteCover extends StatefulWidget{

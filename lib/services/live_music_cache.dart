@@ -162,7 +162,7 @@ class LiveMusicCache {
       String clean(Object? v){final s='${v??''}';return s.length>300?s.substring(0,300):s;}
       final duration=song['duration'];
       await metaPart.writeAsString(jsonEncode({'key':key,'id':id,'title':clean(song['title']),
-        'artist':clean(song['artist']),'album':clean(song['album']),
+        'artist':clean(song['artist']),'album':clean(song['album']),'folder':clean(song['folder']),
         'duration':duration is num&&duration.isFinite?duration:0,'mime':mime,'bytes':size}),flush:true);
       await part.rename(audio.path);
       if(cover!=null)await artPart.rename(art.path);
