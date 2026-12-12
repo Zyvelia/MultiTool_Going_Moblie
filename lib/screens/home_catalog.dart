@@ -32,7 +32,7 @@ const homeTools = <HomeTool>[
     id: 'music',
     tab: HomeTabs.music,
     name: 'Music',
-    line: 'Play your library on this phone.',
+    line: 'Desktop library, offline downloads and PC playback.',
     icon: Icons.library_music_rounded,
     group: HomeToolGroup.media,
   ),

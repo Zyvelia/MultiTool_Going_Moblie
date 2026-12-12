@@ -1,24 +1,20 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import '../services/live_server_client.dart';
 import '../services/live_music_cache.dart';
 import '../services/audio_background.dart';
 import '../services/local_audio_source.dart';
+import '../services/offline_cache_service.dart';
+import '../services/mobile_link_pairing.dart';
 
 class LiveMusicScreen extends StatefulWidget {
   const LiveMusicScreen({super.key,required this.player,this.client});
   final AudioPlayer player;
   final LiveServerClient? client;
-  static const _storage=FlutterSecureStorage(
-    aOptions:AndroidOptions(migrateWithBackup:true),
-    iOptions:IOSOptions(accessibility:KeychainAccessibility.first_unlock),
-  );
   static Future<void> open(BuildContext context,{LiveServerClient? client})async{
     if(mobileLinkAudioActive)return;
     mobileLinkAudioActive=true;
@@ -26,8 +22,7 @@ class LiveMusicScreen extends StatefulWidget {
     try{
       if(client==null){
         try{
-          final raw=await _storage.read(key:'zmt_live_pair_v1');
-          if(raw!=null)client=LiveServerClient.restore(jsonDecode(raw) as Map<String,dynamic>);
+          client=await MobileLinkPairing.load();
         }catch(_){}
       }
       await releaseLegacyMusicForLink?.call();
@@ -71,10 +66,32 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     if(_foreground)unawaited(_status());
   }
   String _message(Object e)=>e is LiveServerException?e.message:
-    e is FormatException?e.message:'Cannot reach Desktop music. Check Tailscale, Mobile Link and music sharing.';
+    e is FormatException?e.message:
+    e is TimeoutException?'Mobile Link timed out. Confirm the desktop server is Online and Media Center has finished loading.':
+    e is SocketException?'Cannot reach the paired PC. Check Tailscale on both devices and Mobile Link port 8790.':
+    'Could not load Desktop music. Check Mobile Link diagnostics on the PC.';
   Future<void> _refreshCache()async{
-    try{final list=await _cache.list();if(mounted)setState(()=>_downloads=list);}
-    catch(_){if(mounted)setState(()=>_error='Cannot read offline downloads.');}
+    final list=<Map<String,dynamic>>[];
+    try{list.addAll(await _cache.list());}
+    catch(_){if(mounted)setState(()=>_error='Cannot read Mobile Link downloads.');}
+    // Read the old download manifest locally. Never resolve or contact its server.
+    try{
+      final legacy=OfflineCacheService.instance;
+      await legacy.ensureReady();
+      for(final song in legacy.downloadedSongs){
+        final file=legacy.localPlayable(song.id)??legacy.localFile(song.id);
+        if(file==null||!await file.exists())continue;
+        final size=await file.length();
+        if(size<=0)continue;
+        final art=legacy.artUriFor(song.id);
+        list.add({'id':'legacy-${song.id}','key':'legacy-${song.id}','legacyId':song.id,
+          'title':song.title,'artist':song.artist,'album':song.album,'duration':song.duration,
+          'bytes':size,'mime':mimeForAudioExt(file.path.split('.').last),'localPath':file.path,
+          if(art!=null)'artPath':art.toFilePath()});
+      }
+    }catch(_){if(mounted)setState(()=>_error='Some previous offline downloads could not be read.');}
+    list.sort((a,b)=>'${a['title']}'.toLowerCase().compareTo('${b['title']}'.toLowerCase()));
+    if(mounted)setState(()=>_downloads=list);
   }
   Future<void> _status()async{
     final client=api;
@@ -84,6 +101,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       final caps=await client.capabilities();final state=await client.state();
       if(!mounted||epoch!=_epoch)return;
       final granted=caps['music_streaming']==true;
+      final recovered=granted&&!_stream;
       if(!granted&&!_local)await p.stop();
       if(!mounted||epoch!=_epoch)return;
       setState((){
@@ -91,6 +109,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
         if(!granted){_songs.clear();_more=false;_art.clear();if(!_local)_current=null;}
       });
+      if(recovered&&mounted&&epoch==_epoch)await _load(reset:true);
     }catch(e){
       if(!mounted||epoch!=_epoch)return;
       if(!_local){try{await p.stop();}catch(_){}}
@@ -119,7 +138,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         if(page!=null){
           _songs.addAll((page['songs'] as List).whereType<Map>().map((x)=>Map<String,dynamic>.from(x)));
           _more=page['has_more']==true;
-        }else{_error='On PC open Mobile Link, select your phone, then Enable music for selected phone.';}
+        }else{_error='PC connected, but music sharing is unavailable. Check Media Center is installed and Mobile Link permissions are enabled.';}
       });
     }catch(e){if(mounted&&epoch==_epoch)setState((){_stream=false;_control=false;_error=_message(e);});}
     finally{if(mounted&&epoch==_epoch)setState(()=>_busy=false);}
@@ -153,7 +172,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   Future<void> _play(Map<String,dynamic> song,{bool offline=false})async{
     if(_opening||_busy)return;
     final local=offline?song:_saved(song),client=api,id=song['id'];
-    if(id is! String||!LiveServerClient.validTrackId(id))return;
+    if(id is! String||(!offline&&!LiveServerClient.validTrackId(id)))return;
     if(_tab==2&&!offline){await _command('play_track',id:id);return;}
     if(local==null&&(!_stream||client==null))return;
     ++_epoch;setState((){_opening=true;_error=null;});
@@ -192,7 +211,12 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     if(_local&&_current?['key']==song['key']){
       await p.stop();if(!mounted)return;setState(()=>_current=null);
     }
-    try{await _cache.remove(song);await _refreshCache();}
+    try{
+      final oldId=song['legacyId'];
+      if(oldId is int){await OfflineCacheService.instance.remove(oldId);}
+      else{await _cache.remove(song);}
+      await _refreshCache();
+    }
     catch(_){if(mounted)setState(()=>_error='Could not remove download.');}
   }
   Future<void> _command(String action,{String? id,double? value})async{
@@ -211,7 +235,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final duration=_num(_media?['duration']),position=_num(_media?['position']).clamp(0.0,_num(_media?['duration'])).toDouble();
     final offline=_tab==1,items=offline?_downloads:_songs;
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
-    return Scaffold(appBar:AppBar(title:const Text('Desktop music'),actions:[
+    return Scaffold(appBar:AppBar(title:const Text('Music'),actions:[
       IconButton(tooltip:'Refresh',onPressed:_busy||_opening?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
     ]),body:ListView(padding:const EdgeInsets.all(16),children:[
       SegmentedButton<int>(segments:const[
@@ -224,7 +248,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       }),
       const SizedBox(height:12),
       Text(offline?'${_downloads.length} saved · ${(bytes/(1024*1024)).toStringAsFixed(1)} MiB':
-        api==null?'Pair using Mobile Link first.':_stream?'Desktop library connected':'Desktop library unavailable'),
+        api==null?'Pair from Mobile Link on the home screen. Saved downloads work without pairing.':_stream?'Desktop library connected':'Desktop library unavailable'),
       if(_error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
       if(_downloadKey!=null)...[
         LinearProgressIndicator(value:_progress),
@@ -258,7 +282,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       if(!offline&&_stream)TextField(controller:_search,maxLength:200,textInputAction:TextInputAction.search,
         onSubmitted:(_)=>_load(reset:true),decoration:InputDecoration(labelText:'Search PC library',suffixIcon:IconButton(onPressed:()=>_load(reset:true),icon:const Icon(Icons.search)))),
       for(final song in items)Card(child:ListTile(
-        leading:_cover(song),title:Text('${song['title']??'Track'}'),subtitle:Text('${song['artist']??''} · ${song['album']??''}'),
+        leading:_cover(song),title:Text('${song['title']??'Track'}'),subtitle:Text('${song['artist']??''} · ${song['album']??''}${song['legacyId'] is int ? ' · Previous download' : ''}'),
         enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
         trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloadKey!=null?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
           _saved(song)!=null?const Icon(Icons.check_circle_outline):

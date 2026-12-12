@@ -5,6 +5,7 @@ import '../services/device_trust_service.dart';
 import '../services/settings_service.dart';
 import '../services/user_facing_error.dart';
 import 'connection_test_screen.dart';
+import 'live_server_screen.dart';
 import 'home_leading.dart';
 import 'speed_test_screen.dart';
 
@@ -309,50 +310,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const SizedBox(height: 28),
           const Text(
-            'Music server',
+            'Mobile Link — music connection',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
           ),
           const SizedBox(height: 4),
           const Text(
-            'Optional: a public HTTPS API for the music library, for when '
-            'you\'re away from the tailnet (e.g. Tailscale not installed '
-            'on this device). Leave blank to use Tailscale only.',
+            'Music uses the paired C# desktop on your private Tailscale network. No separate music server URL or access code is required.',
             style: TextStyle(color: Colors.white54, fontSize: 12),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _musicPublicUrlController,
-            autocorrect: false,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'Public music API URL',
-              hintText: 'https://music.example.com/api',
-              border: OutlineInputBorder(),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const LiveServerScreen()),
             ),
-          ),
-          const SizedBox(height: 14),
-          const Text('Preferred server', style: TextStyle(color: Colors.white70)),
-          const SizedBox(height: 6),
-          SegmentedButton<PreferredServer>(
-            segments: const [
-              ButtonSegment(value: PreferredServer.auto, label: Text('Auto')),
-              ButtonSegment(value: PreferredServer.private, label: Text('Private')),
-              ButtonSegment(value: PreferredServer.public, label: Text('Public')),
-            ],
-            selected: {_musicPreferred},
-            showSelectedIcon: false,
-            onSelectionChanged: (s) => setState(() => _musicPreferred = s.first),
-          ),
-          const SizedBox(height: 14),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Wi-Fi-only downloads'),
-            subtitle: const Text(
-              'Avoid downloading music for offline use on cellular',
-              style: TextStyle(fontSize: 12),
-            ),
-            value: _musicWifiOnly,
-            onChanged: (v) => setState(() => _musicWifiOnly = v),
+            icon: const Icon(Icons.wifi_tethering),
+            label: const Text('Manage Mobile Link pairing'),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
@@ -360,7 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               MaterialPageRoute(builder: (_) => const ConnectionTestScreen()),
             ),
             icon: const Icon(Icons.wifi_tethering),
-            label: const Text('Test connection'),
+            label: const Text('Test legacy module connections'),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'vault_screen.dart';
 import 'library_screen.dart';
+import 'live_music_screen.dart';
 import 'notes_screen.dart';
 import 'reminders_screen.dart';
 import 'clock_screen.dart';
@@ -38,6 +39,7 @@ class HomeShellState extends State<HomeShell> {
   final _settings = SettingsService();
   final _dashboard = DashboardService();
   bool _checked = false;
+  bool _openingMusic = false;
 
   bool get toolIsOpen => _open != null;
 
@@ -68,11 +70,6 @@ class HomeShellState extends State<HomeShell> {
     if (pendingTab != null && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) selectTab(pendingTab);
-        if (pendingTab == HomeTabs.music) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            libraryScreenKey.currentState?.handleExternalOpen();
-          });
-        }
       });
     }
   }
@@ -80,15 +77,18 @@ class HomeShellState extends State<HomeShell> {
   /// Public entry point for opening a tool from outside this State —
   /// used by AppNavigation to deep-link in from a tapped notification.
   void selectTab(int i) {
+    if (i == HomeTabs.music) {
+      AppNavigation.clearPendingOpenNowPlaying();
+      if (!_openingMusic) {
+        _openingMusic = true;
+        LiveMusicScreen.open(context).whenComplete(() { _openingMusic = false; });
+      }
+      return;
+    }
     setState(() {
       _visited.add(i);
       _open = i;
     });
-    if (i == HomeTabs.music) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        libraryScreenKey.currentState?.handleExternalOpen();
-      });
-    }
   }
 
   void closeTool() {
@@ -110,7 +110,7 @@ class HomeShellState extends State<HomeShell> {
     // and coming back does not throw away playback, scroll, or a draft.
     final screens = <Widget>[
       const VaultScreen(),
-      LibraryScreen(key: libraryScreenKey),
+      const SizedBox.shrink(), // Music opens the paired Mobile Link route.
       const NotesScreen(),
       const RemindersScreen(),
       const ClockScreen(),

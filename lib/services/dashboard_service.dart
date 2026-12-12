@@ -1,11 +1,10 @@
 import 'package:flutter/foundation.dart';
 
 import 'connectivity_service.dart';
-import 'device_trust_service.dart';
-import 'library_index_service.dart';
 import 'offline_cache_service.dart';
-import 'settings_service.dart';
-import 'trusted_http.dart';
+import 'live_music_cache.dart';
+import 'mobile_link_pairing.dart';
+import 'live_server_client.dart';
 
 enum DashboardReachability { notConfigured, offline, reachable, denied, unavailable, unknown }
 
@@ -49,12 +48,10 @@ class DashboardSnapshot {
 
 class DashboardService {
   Future<DashboardSnapshot> load() async {
-    final settings = SettingsService();
-    final index = LibraryIndexService.instance;
     final cache = OfflineCacheService.instance;
     NetworkType? network;
     bool? paired;
-    int? indexed, downloaded, bytes, latency;
+    int? downloaded, bytes, latency;
     var reachability = DashboardReachability.unknown;
 
     Future<void> getNetwork() async {
@@ -63,54 +60,46 @@ class DashboardService {
       } catch (_) {}
     }
 
+    LiveServerClient? client;
     Future<void> getPairing() async {
       try {
-        paired = await deviceTrust.isPaired().timeout(const Duration(seconds: 3));
+        client = await MobileLinkPairing.load().timeout(const Duration(seconds:3));
+        paired = client != null;
       } catch (_) {}
     }
-
-    Future<void> getIndex() async {
-      try {
-        await index.ensureReady().timeout(const Duration(seconds: 4));
-        indexed = index.count;
-      } catch (_) {}
-    }
-
     Future<void> getCache() async {
       try {
-        await cache.ensureReady().timeout(const Duration(seconds: 4));
+        await cache.ensureReady().timeout(const Duration(seconds:4));
         downloaded = cache.count;
         bytes = cache.totalBytes;
       } catch (_) {}
-    }
-
-    await Future.wait([getNetwork(), getPairing(), getIndex(), getCache()]);
-    if (network == NetworkType.offline) {
-      reachability = DashboardReachability.offline;
-    } else {
       try {
-        final server = await settings.resolveMusicServer().timeout(const Duration(seconds: 4));
-        if (server == null) {
-          reachability = DashboardReachability.notConfigured;
-        } else {
-          final watch = Stopwatch()..start();
-          final response = await trustedHttp.get(Uri.parse('${server.baseUrl}/api/status'))
-              .timeout(const Duration(seconds: 5));
-          watch.stop();
-          latency = watch.elapsedMilliseconds;
-          reachability = switch (response.statusCode) {
-            200 => DashboardReachability.reachable,
-            401 || 403 => DashboardReachability.denied,
-            _ => DashboardReachability.unavailable,
-          };
-        }
-      } catch (_) {
-        reachability = DashboardReachability.unavailable;
-      }
+        final saved = await LiveMusicCache().list().timeout(const Duration(seconds:4));
+        downloaded = (downloaded ?? 0) + saved.length;
+        bytes = (bytes ?? 0) + saved.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
+      } catch (_) {}
+    }
+    await Future.wait([getNetwork(),getPairing(),getCache()]);
+    final endpoint=client;
+    if(network==NetworkType.offline){
+      reachability=DashboardReachability.offline;
+    }else if(endpoint==null){
+      reachability=paired==false?DashboardReachability.notConfigured:DashboardReachability.unknown;
+    }else{
+      try{
+        final watch=Stopwatch()..start();
+        final caps=await endpoint.capabilities();
+        latency=watch.elapsedMilliseconds;
+        reachability=caps['music_streaming']==true
+            ?DashboardReachability.reachable:DashboardReachability.denied;
+      }on LiveServerException catch(e){
+        reachability=e.message.startsWith('Access code')||e.message.startsWith('Permission denied')
+          ?DashboardReachability.denied:DashboardReachability.unavailable;
+      }catch(_){reachability=DashboardReachability.unavailable;}
     }
     return DashboardSnapshot(
       reachability: reachability, checkedAt: DateTime.now(), network: network,
-      paired: paired, indexed: indexed, downloaded: downloaded, downloadBytes: bytes,
+      paired: paired, downloaded: downloaded, downloadBytes: bytes,
       latencyMs: latency,
     );
   }
