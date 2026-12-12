@@ -62,16 +62,16 @@ class _LiveExchangeScreenState extends State<LiveExchangeScreen> {
     if (_busy || !_write) return;
     setState(()=>_busy=true);
     try {
-      // Use the selected file's known size before reading into memory.
+      // FilePicker 12 has no synchronous size getter. Bound the read itself.
       final result = await FilePicker.pickFiles(allowMultiple:false);
       if (result.isEmpty || !mounted) return;
       final file = result.single;
-      if (file.size > LiveServerClient.maxTransfer) {
-        throw const LiveServerException('Choose a file up to 20 MiB.');
-      }
       final bytes = <int>[];
       await for (final chunk in file.readAsByteStream()) {
-        if (bytes.length + chunk.length > LiveServerClient.maxTransfer) throw const LiveServerException('File too large.');
+        if (!mounted) return;
+        if (chunk.length > LiveServerClient.maxTransfer - bytes.length) {
+          throw const LiveServerException('Choose a file up to 20 MiB.');
+        }
         bytes.addAll(chunk);
       }
       if (!mounted) return;
