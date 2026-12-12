@@ -388,7 +388,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         if(!_groupList)OutlinedButton.icon(onPressed:_downloading||_busy||_opening?null:_downloadMatching,
           icon:const Icon(Icons.download_for_offline),label:const Text('Download all matching tracks')),
       ],
-    ]))),
+    ])),
     SliverPadding(padding:const EdgeInsets.symmetric(horizontal:16),sliver:SliverList(
       delegate:SliverChildBuilderDelegate((context,index){
         final song=items[index];
@@ -410,7 +410,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       if(_busy||_opening)const Center(child:CircularProgressIndicator()),
       const SizedBox(height:12),
       const Text('Downloads retain original audio and metadata. Covers are saved on this phone. No app-imposed storage or track size limit; available device storage applies. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
-    ]))),]));
+    ])),]));
   }
 }
 class _RemoteCover extends StatefulWidget{
