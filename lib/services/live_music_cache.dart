@@ -88,7 +88,6 @@ Future<Uint8List?> fetchLiveArtwork(LiveServerClient api,String id)async{
 }
 
 class LiveMusicCache {
-  static const maxTrack=250*1024*1024,maxCache=5*1024*1024*1024;
   static bool _writing=false;
   static final _key=RegExp(r'^[0-9a-f]{64}$');
   Future<Directory> _root()async{
@@ -104,7 +103,7 @@ class LiveMusicCache {
         final m=jsonDecode(await entry.readAsString());
         if(m is! Map<String,dynamic>||m['key'] is! String||!_key.hasMatch(m['key'] as String)||
           m['id'] is! String||!LiveServerClient.validTrackId(m['id'] as String)||
-          !_types.containsKey(m['mime'])||m['bytes'] is! int||m['bytes']<=0||m['bytes']>maxTrack||
+          !_types.containsKey(m['mime'])||m['bytes'] is! int||m['bytes']<=0||
           entry.path!='${dir.path}/${m['key']}.json')continue;
         final audio=File('${dir.path}/${m['key']}.${_types[m['mime']]}');
         if(!await audio.exists()||await audio.length()!=m['bytes'])continue;
@@ -135,19 +134,13 @@ class LiveMusicCache {
       final dir=await _root();
       if((await list()).any((x)=>x['key']==key))return;
       if(cancelled())throw const LiveServerException('Download cancelled.');
-      var used=0;
+      // Clean interrupted transfers only; existing downloads are never evicted.
       await for(final entity in dir.list(followLinks:false)){
-        if(entity is File){
-          if(entity.path.endsWith('.part')){await entity.delete();}
-          else{used+=await entity.length();}
-        }
+        if(entity is File && entity.path.endsWith('.part'))await entity.delete();
       }
       out=await _request(api,api.musicUri(id));
       _checkAudio(out,ranged:false);
       final size=out.response.contentLength,mime=out.type;
-      if(size>maxTrack||size>maxCache-used-540672){
-        throw const LiveServerException('Track exceeds 250 MiB or the 5 GiB cache is full.');
-      }
       final ext=_types[mime]!;
       part=File('${dir.path}/$key.$ext.part');
       metaPart=File('${dir.path}/$key.json.part');
@@ -175,6 +168,8 @@ class LiveMusicCache {
       if(cover!=null)await artPart.rename(art.path);
       await metaPart.rename('${dir.path}/$key.json');
       committed=true;
+    }on FileSystemException{
+      throw const LiveServerException('Could not save music. Check available device storage and try again.');
     }finally{
       out?.close();
       try{await sink?.close();}catch(_){}

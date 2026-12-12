@@ -268,7 +268,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       if(items.isEmpty&&!_busy)Text(offline?'No offline tracks saved. Download songs from Library.':'No tracks available. Open Media Center and refresh.'),
       if(_busy||_opening)const Center(child:CircularProgressIndicator()),
       const SizedBox(height:12),
-      const Text('Downloads retain original audio and metadata. Covers are saved on this phone. 250 MiB per track, 5 GiB total. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
+      const Text('Downloads retain original audio and metadata. Covers are saved on this phone. No app-imposed storage or track size limit; available device storage applies. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
     ]));
   }
 }
