@@ -47,3 +47,6 @@ Music search hides its character counter and displays the server's matching trac
 
 ## Mobile 2.9.2 — shared playlists
 Requires ZMT 6.1.69 / Media Center 3.6.9. Playlists appear in Music when the desktop advertises music_playlists. Existing stream permission reads; existing control permission enables edits. The desktop SQLite library is authoritative; stale revisions are rejected. Refresh retrieves desktop changes. Mobile supports creation, rename, deletion, add, remove, move and whole-playlist download. Offline track copies remain in Downloads; offline editing, automatic download mirroring and offline playlist grouping are not included. No new connection or QR code is required.
+
+## Mobile 2.9.3 — remote watchers
+Requires ZMT 6.1.70 / Media Center 3.7.0. Open Downloads on PC, then Music → YouTube watchers on mobile. Existing paired music-stream permission reads watchers and reviews; control permission also enables edits. New watchers are paused and use an existing matching subfolder under the desktop-configured music root; no remote paths or cookie configuration. Review is paged and does not change the automation baseline. Skip, allow, queue and download require a freshly reviewed video and revision; only the selected job can start. Refresh after desktop changes. Live per-job progress, artwork and push notifications are not included.

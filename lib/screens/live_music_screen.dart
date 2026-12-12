@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import '../services/live_server_client.dart';
+import 'remote_watchers_screen.dart';
 import '../services/live_music_cache.dart';
 import '../services/audio_background.dart';
 import '../services/local_audio_source.dart';
@@ -406,6 +407,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final offline=_tab==1,items=offline?_downloads:(_groupList?_groups:_songs);
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
     return Scaffold(appBar:AppBar(title:const Text('Music'),actions:[
+      if(api!=null)IconButton(tooltip:'YouTube watchers',icon:const Icon(Icons.subscriptions_outlined),onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>RemoteWatchersScreen(client:api!)))),
       IconButton(tooltip:'Refresh',onPressed:_busy||_opening||_bulk?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
     ]),body:CustomScrollView(controller:_scroll,slivers:[SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
       SegmentedButton<int>(segments:const[

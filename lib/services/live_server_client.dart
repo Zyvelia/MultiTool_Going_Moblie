@@ -125,7 +125,7 @@ class LiveServerClient {
     return Uri(scheme: uri.scheme, host: uri.host, port: uri.port);
   }
 
-  Future<Map<String, dynamic>> _get(String path, {bool authenticated = true, bool pairing = false, bool post = false, Map<String, String>? query, List<int>? payload, String? contentType}) async {
+  Future<Map<String, dynamic>> _get(String path, {bool authenticated = true, bool pairing = false, bool post = false, Map<String, String>? query, List<int>? payload, String? contentType, Duration? responseTimeout}) async {
     final client = HttpClient()
       ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = const Duration(seconds: 5)
@@ -146,7 +146,7 @@ class LiveServerClient {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_code');
       }
       if (payload != null) request.add(payload);
-      final response = await request.close().timeout(payload == null ? const Duration(seconds: 6) : const Duration(minutes: 2));
+      final response = await request.close().timeout(responseTimeout ?? (payload == null ? const Duration(seconds: 6) : const Duration(minutes: 2)));
       if (response.statusCode == 401) {
         throw const LiveServerException('Access code expired, revoked or incorrect. Pair again from ZMT.');
       }
@@ -155,6 +155,9 @@ class LiveServerClient {
       }
       if (response.statusCode == 403) {
         throw const LiveServerException('Permission denied. Check the device and session sharing switches on PC.');
+      }
+      if (response.statusCode == 409) {
+        throw const LiveServerException('Request conflicts with desktop state or the downloader is busy. Refresh and retry.');
       }
       if (response.statusCode != 200) {
         throw LiveServerException('Live Server returned HTTP ${response.statusCode}.');
@@ -232,6 +235,14 @@ class LiveServerClient {
       if(id!=null)'id':id,if(revision!=null)'revision':revision,if(name!=null)'name':name,
       if(track!=null)'track':track,if(direction!=null)'direction':'$direction'});
   }
+
+  Future<Map<String,dynamic>> watchers()=>_get('/api/v1/watchers/list');
+  Future<Map<String,dynamic>> watcherReview(String id,String revision,int page)=>
+    _get('/api/v1/watchers/review',post:true,responseTimeout:const Duration(seconds:55),
+      query:{'id':id,'revision':revision,'page':'$page'});
+  Future<Map<String,dynamic>> watcherEdit(String op,{String? id,String? revision,String? name,String? url,String? video})=>
+    _get('/api/v1/watchers/edit',post:true,query:{'op':op,if(id!=null)'id':id,
+      if(revision!=null)'revision':revision,if(name!=null)'name':name,if(url!=null)'url':url,if(video!=null)'video':video});
 
   static bool validTrackId(String id) => RegExp(r'^[0-9a-f]{64}$').hasMatch(id);
   Uri musicUri(String id) {
