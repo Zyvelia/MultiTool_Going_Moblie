@@ -380,7 +380,7 @@ class _HomeCatalogState extends State<HomeCatalog> {
                               ),
                               const SizedBox(width: 6),
                               _CatalogIconButton(
-                                tooltip: 'Live Server',
+                                tooltip: 'Mobile Link',
                                 icon: Icons.wifi_tethering_rounded,
                                 onPressed: () => Navigator.of(context).push(
                                   MaterialPageRoute(builder: (_) => const LiveServerScreen()),

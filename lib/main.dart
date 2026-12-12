@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:app_links/app_links.dart';
+import 'screens/live_server_screen.dart';
+import 'services/live_server_client.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -21,9 +24,12 @@ import 'theme/appearance.dart';
 /// deep links from outside the app, etc. — that needs a BuildContext
 /// with no widget nearby to source one from.
 final navigatorKey = GlobalKey<NavigatorState>();
+final _mobileLinks = AppLinks();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Instantiate before startup awaits so cold-start links are retained.
+  final links = _mobileLinks;
 
   // Firebase client files are project-specific and are intentionally not
   // included in source control. Until they are added under firebase/, the
@@ -43,7 +49,7 @@ Future<void> main() async {
   // LocalNotificationService.requestPermission() for why that's
   // deliberately deferred to after the first frame.
   await LocalNotificationService.instance.init();
-  runApp(const MultiToolRemoteApp());
+  runApp(MultiToolRemoteApp(links: links));
   // Both of these used to run pre-runApp and could hang cold start on
   // real devices (confirmed on a Galaxy A16 — logo screen never
   // cleared, while iOS was unaffected since it has no equivalent
@@ -82,7 +88,8 @@ Future<void> main() async {
 }
 
 class MultiToolRemoteApp extends StatefulWidget {
-  const MultiToolRemoteApp({super.key});
+  const MultiToolRemoteApp({super.key, this.links});
+  final AppLinks? links;
 
   @override
   State<MultiToolRemoteApp> createState() => _MultiToolRemoteAppState();
@@ -90,12 +97,31 @@ class MultiToolRemoteApp extends StatefulWidget {
 
 class _MultiToolRemoteAppState extends State<MultiToolRemoteApp>
     with WidgetsBindingObserver {
+  StreamSubscription<Uri>? _linkSubscription;
+  bool _pairRouteOpen = false;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AppearanceController.instance.addListener(_appearanceChanged);
     unawaited(AppearanceController.instance.load());
+    _linkSubscription = widget.links?.uriLinkStream.listen((uri) {
+      if (uri.scheme != 'zmtremote' || uri.host != 'pair') return;
+      try {
+        final invite = LiveServerClient.parsePairingQr(uri.toString());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final nav = navigatorKey.currentState;
+          if (!mounted || nav == null || _pairRouteOpen) return;
+          _pairRouteOpen = true;
+          unawaited(nav.push<void>(MaterialPageRoute(
+            builder: (_) => LiveServerScreen(initialInvite: invite),
+          )).whenComplete(() { _pairRouteOpen = false; }));
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      } on FormatException {
+        // Invalid external links never trigger a connection or expose secrets.
+      }
+    }, onError: (Object _) {});
   }
 
   void _appearanceChanged() {
@@ -104,6 +130,7 @@ class _MultiToolRemoteAppState extends State<MultiToolRemoteApp>
 
   @override
   void dispose() {
+    unawaited(_linkSubscription?.cancel());
     AppearanceController.instance.removeListener(_appearanceChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

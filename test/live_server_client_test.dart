@@ -26,6 +26,16 @@ void main() {
     final qr = jsonEncode({'protocol':1,'url':url,'code':code});
     final data = LiveServerClient.parsePairingQr(qr);
     expect(data, {'url':url,'code':code});
+    final link = Uri(scheme:'zmtremote',host:'pair',queryParameters:{'payload':qr});
+    expect(LiveServerClient.parsePairingQr(link.toString()),data);
+    for (final invalid in [
+      'zmtremote://other?payload=x',
+      'zmtremote://pair?payload=x&payload=y',
+      'zmtremote://pair?payload=x#fragment',
+      'zmtremote://pair?payload=x&other=y',
+    ]) {
+      expect(() => LiveServerClient.parsePairingQr(invalid), throwsFormatException);
+    }
     final endpoint = LiveServerClient.parseEndpoint(url);
     final pin = LiveServerClient.pinEndpoint(endpoint,[InternetAddress('100.64.1.23')]);
     final client = LiveServerClient.restore({'url':url,'pin':pin.toString(),'token':code});

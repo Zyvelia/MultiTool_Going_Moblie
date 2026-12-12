@@ -77,6 +77,18 @@ class LiveServerClient {
   LiveServerClient withToken(String token) => LiveServerClient._(address, base, token);
 
   static Map<String, String> parsePairingQr(String raw) {
+    if (raw.length > 2048) throw const FormatException('Invalid ZMT pairing QR.');
+    if (raw.startsWith('zmtremote:')) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null || uri.scheme != 'zmtremote' || uri.host != 'pair' ||
+          uri.userInfo.isNotEmpty || uri.hasPort || uri.hasFragment ||
+          (uri.path.isNotEmpty && uri.path != '/') ||
+          uri.queryParametersAll.length != 1 ||
+          uri.queryParametersAll['payload']?.length != 1) {
+        throw const FormatException('Invalid native pairing link.');
+      }
+      raw = uri.queryParameters['payload']!;
+    }
     if (raw.length > 1024) throw const FormatException('Invalid ZMT pairing QR.');
     final Object? decoded;
     try {

@@ -15,7 +15,8 @@ import 'live_gaming_screen.dart';
 import 'live_game_servers_screen.dart';
 
 class LiveServerScreen extends StatefulWidget {
-  const LiveServerScreen({super.key});
+  const LiveServerScreen({super.key, this.initialInvite});
+  final Map<String, String>? initialInvite;
   @override
   State<LiveServerScreen> createState() => _LiveServerScreenState();
 }
@@ -70,7 +71,21 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
     } catch (_) {
       if (mounted) setState(() { _paired = true; _error = 'Saved pairing could not be read. Forget pairing and pair again.'; });
     } finally {
-      if (mounted) setState(() => _ready = true);
+      if (mounted) {
+        setState(() {
+          _ready = true;
+          final invite = widget.initialInvite;
+          if (invite != null) {
+            if (_paired) {
+              _error = 'This phone is already paired. To switch PCs, forget the current pairing and scan again.';
+            } else {
+              _url.text = invite['url']!;
+              _code.text = invite['code']!;
+              _showCode = false;
+            }
+          }
+        });
+      }
     }
   }
 
@@ -110,7 +125,7 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
           appBar: AppBar(title: const Text('Scan ZMT pairing QR')),
           body: Column(children: [
             const Padding(padding: EdgeInsets.all(16), child: Text(
-              'Scan the one-time QR shown in desktop Live Server. Not the Remote Hub browser invitation.')),
+              'Scan the one-time QR shown in desktop Mobile Link. Not the Remote Hub browser invitation.')),
             Expanded(child: MobileScanner(onDetect: (capture) {
               if (returned || !scannerContext.mounted ||
                   ModalRoute.of(scannerContext)?.isCurrent != true) return;
@@ -290,13 +305,13 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
 
   @override
   Widget build(BuildContext context) {
-    if (!_ready) return Scaffold(appBar: AppBar(title: const Text('ZMT Live Server')), body: const Center(child: CircularProgressIndicator()));
+    if (!_ready) return Scaffold(appBar: AppBar(title: const Text('ZMT Mobile Link')), body: const Center(child: CircularProgressIndicator()));
     final data = _state;
     final modules = (data?['modules'] as List? ?? const []).whereType<Map>();
     final media = data?['media'] as Map?;
     final connected = _client != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('ZMT Live Server'), actions: [IconButton(tooltip: 'Copy connection diagnostics', onPressed: _copyDiagnostics, icon: const Icon(Icons.info_outline))]),
+      appBar: AppBar(title: const Text('ZMT Mobile Link'), actions: [IconButton(tooltip: 'Copy connection diagnostics', onPressed: _copyDiagnostics, icon: const Icon(Icons.info_outline))]),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -304,7 +319,7 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
             Text(data != null ? 'Connected' : connected ? 'Reconnecting' : 'Private connection',
                 style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
-            const Text('Connect both devices to Tailscale. On PC open ZMT → Live Server, select its Tailscale adapter, start the server and copy its URL. Create a pairing QR under Paired devices. Scan it below or paste the URL and one-time code manually.'),
+            const Text('Connect both devices to Tailscale. On PC open ZMT → Integrations → Mobile Link, select its Tailscale adapter, start the server and copy its URL. Create a pairing QR under Paired devices. Scan it below or paste the URL and one-time code manually.'),
             const SizedBox(height: 16),
             if (!connected && !_paired) ...[
               OutlinedButton.icon(onPressed: _busy ? null : _scanPairingQr,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import plistlib
 
 ROOT = Path(__file__).resolve().parent.parent
 PLIST = ROOT / "ios/Runner/Info.plist"
@@ -56,7 +57,13 @@ def main() -> None:
         "\t<string>Scan a one-time ZMT desktop pairing QR code.</string>\n",
     )
 
-    PLIST.write_text(text, encoding="utf-8")
+    config = plistlib.loads(text.encode("utf-8"))
+    config["FlutterDeepLinkingEnabled"] = False
+    url_types = config.setdefault("CFBundleURLTypes", [])
+    if not any("zmtremote" in item.get("CFBundleURLSchemes", []) for item in url_types):
+        url_types.append({"CFBundleURLName": "com.zsmultitool.mobilelink",
+                          "CFBundleURLSchemes": ["zmtremote"]})
+    PLIST.write_bytes(plistlib.dumps(config, sort_keys=False))
     print(f"Patched {PLIST}")
 
 
