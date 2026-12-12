@@ -42,6 +42,10 @@ void main() {
     expect(client.address.toString(),url);
     expect(client.base.host,'100.64.1.23');
     expect(client.withToken(code).address.toString(),url);
+    expect(client.musicCacheKey(code),client.withToken(code).musicCacheKey(code));
+    expect(client.musicCacheKey(code),isNot(client.withToken(List.filled(64,'b').join()).musicCacheKey(code)));
+    expect(client.musicArtworkUri(code).path,'/api/v1/music/artwork');
+    expect(client.musicArtworkUri(code).host,'100.64.1.23');
     expect(LiveServerClient.restore({'url':pin.toString(),'token':code}).base,pin);
     for (final answers in <List<InternetAddress>>[
       [], [InternetAddress('8.8.8.8')], [InternetAddress('127.0.0.1')],

@@ -59,6 +59,7 @@ def main() -> None:
 
     config = plistlib.loads(text.encode("utf-8"))
     config["FlutterDeepLinkingEnabled"] = False
+    config.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
     url_types = config.setdefault("CFBundleURLTypes", [])
     if not any("zmtremote" in item.get("CFBundleURLSchemes", []) for item in url_types):
         url_types.append({"CFBundleURLName": "com.zsmultitool.mobilelink",

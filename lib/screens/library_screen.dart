@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'live_music_screen.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/now_playing.dart';
 import '../models/server_profile.dart';
@@ -147,6 +148,7 @@ class LibraryScreenState extends State<LibraryScreen>
   Future<void>? _playerReady;
 
   Future<void> _ensurePlayer() {
+    if (mobileLinkAudioActive) return Future<void>.error(StateError('Desktop library owns phone audio.'));
     final existing = _playerReady;
     if (existing != null) return existing;
     final created = _createPlayer();
@@ -159,7 +161,7 @@ class LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _createPlayer() async {
     await ensureAudioBackground();
-    if (!mounted || _audio != null) return;
+    if (!mounted || _audio != null || mobileLinkAudioActive) return;
     final player = AudioPlayer();
     _audio = player;
     final playback = PhonePlayback(player);
@@ -292,6 +294,7 @@ class LibraryScreenState extends State<LibraryScreen>
     await _libraryIndex.ensureReady();
     if (_libraryIndex.count > 0) _rebuildArtistMap();
     unawaited(_ensureRemoteCacheDir());
+    releaseLegacyMusicForLink = _releaseForMobileLink;
     unawaited(_ensurePlayer());
 
     if (_cache.count > 0) {
@@ -655,8 +658,23 @@ class LibraryScreenState extends State<LibraryScreen>
     });
   }
 
+  Future<void> _releaseForMobileLink() async {
+    ++_playGen;
+    try { await _playerReady; } catch (_) {}
+    await _indexSub?.cancel(); _indexSub = null;
+    await _processingSub?.cancel(); _processingSub = null;
+    await _eventSub?.cancel(); _eventSub = null;
+    final playback = _playback;
+    _playback = null; _audio = null; _playerReady = null;
+    _detachPlaylist(); _queue.clear(); _queueIndex = -1;
+    _nowPlayingSnapshot.value = null;
+    if (playback != null) await playback.dispose();
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    if (releaseLegacyMusicForLink == _releaseForMobileLink) releaseLegacyMusicForLink = null;
     _tabController.dispose();
     _debounce?.cancel();
     _pollTimer?.cancel();
@@ -1534,11 +1552,11 @@ class LibraryScreenState extends State<LibraryScreen>
         appBar: AppBar(
           leading: homeBackLeading(context),
           title: const Text('Library'),
+          actions: [IconButton(tooltip: 'Desktop library and offline downloads', icon: const Icon(Icons.computer), onPressed: () => LiveMusicScreen.open(context)),],
         ),
         body: const Center(
           child: Text(
-            'Set your Tailscale hostname or public music server URL in '
-            'Settings first.',
+            'Tap the computer icon for Mobile Link music. For the legacy music server, configure Settings.',
             style: TextStyle(color: Colors.white54),
             textAlign: TextAlign.center,
           ),
@@ -1573,6 +1591,7 @@ class LibraryScreenState extends State<LibraryScreen>
           ],
         ),
         actions: [
+          IconButton(tooltip: 'Desktop library and offline downloads', icon: const Icon(Icons.computer), onPressed: () => LiveMusicScreen.open(context)),
           if (!_offlineFallback)
             IconButton(
               icon: _fetchingBatchList

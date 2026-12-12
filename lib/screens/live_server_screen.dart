@@ -356,14 +356,16 @@ class _LiveServerScreenState extends State<LiveServerScreen> with WidgetsBinding
         ))),
         if (data != null) ...[
           const SizedBox(height: 12),
-          if (_has('music_streaming') || _has('remote_actions')) FilledButton.icon(
+          FilledButton.icon(
             onPressed: () async {
               final client = _client;
               if (client == null) return;
-              await _open(LiveMusicScreen(client: client));
+              _childOpen = true; _timer?.cancel();
+              try { await LiveMusicScreen.open(context, client: client); }
+              finally { _childOpen = false; if (mounted) _schedule(Duration.zero); }
             },
             icon: const Icon(Icons.library_music_outlined),
-            label: const Text('Open live music'),
+            label: const Text('Desktop music library & downloads'),
           ),
           if (_has('notes_read') || _has('notes_edit')) OutlinedButton.icon(
             onPressed: () async {

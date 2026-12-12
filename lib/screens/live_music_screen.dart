@@ -1,226 +1,290 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import '../services/live_server_client.dart';
+import '../services/live_music_cache.dart';
 import '../services/audio_background.dart';
+import '../services/local_audio_source.dart';
 
-/// The C# Live Server library is independent of the legacy music API.
-/// Playback is deliberately scoped to this screen and stopped on exit.
-/// The existing app uses just_audio_background's single-player session;
-/// do not use this screen simultaneously with legacy music playback.
 class LiveMusicScreen extends StatefulWidget {
-  const LiveMusicScreen({super.key, required this.client});
-  final LiveServerClient client;
-  @override
-  State<LiveMusicScreen> createState() => _LiveMusicScreenState();
-}
-
-class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingObserver {
-  final _search = TextEditingController();
-  AudioPlayer? _player;
-  final _songs = <Map<String,dynamic>>[];
-  Map<String,dynamic>? _media;
-  Map<String,dynamic>? _current;
-  bool _stream = false, _control = false, _busy = false, _more = false;
-  bool _pc = false, _opening = false, _foreground = true;
-  String? _error;
-  Timer? _timer;
-  int _epoch = 0;
-  double? _seek;
-  LiveServerClient get api => widget.client;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_load(reset: true));
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => unawaited(_status()));
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) unawaited(_status());
-    else unawaited(_stopPhone());
-  }
-
-  Future<void> _stopPhone() async {
-    try { await _player?.stop(); } catch (_) {}
-  }
-  Future<void> _status() async {
-    if (!mounted || !_foreground || _busy || _opening) return;
-    final epoch = _epoch;
-    try {
-      final caps = await api.capabilities();
-      final data = await api.state();
-      if (!mounted || epoch != _epoch) return;
-      final stream = caps['music_streaming'] == true;
-      final control = caps['remote_actions'] == true;
-      if (!stream) await _stopPhone();
-      if (!mounted || epoch != _epoch) return;
-      setState(() {
-        _stream = stream; _control = control;
-        _media = data['media'] is Map ? Map<String,dynamic>.from(data['media'] as Map) : null;
-        if (!stream) { _songs.clear(); _more = false; _current = null; }
-      });
-    } catch (_) {
-      await _stopPhone();
-      if (mounted && epoch == _epoch) setState(() {
-        _stream = false; _control = false; _media = null; _songs.clear(); _more = false; _current = null;
-        _error = 'Connection lost or permission revoked. Reconnect or refresh after checking ZMT.';
-      });
-    }
-  }
-
-  Future<void> _load({required bool reset}) async {
-    if (_busy || _opening) return;
-    final epoch = ++_epoch;
-    setState(() { _busy = true; _error = null; if (reset) {_songs.clear(); _more = false;} });
-    try {
-      final caps = await api.capabilities();
-      final stream = caps['music_streaming'] == true, control = caps['remote_actions'] == true;
-      final state = await api.state();
-      final page = stream ? await api.musicLibrary(query: _search.text.trim(), offset: _songs.length) : null;
-      if (!mounted || epoch != _epoch) return;
-      if (!stream) await _stopPhone();
-      if (!mounted || epoch != _epoch) return;
-      setState(() {
-        _stream = stream; _control = control;
-        _media = state['media'] is Map ? Map<String,dynamic>.from(state['media'] as Map) : null;
-        if (!stream) { _songs.clear(); _more = false; _current = null; }
-        if (page != null) {
-          _songs.addAll((page['songs'] as List).whereType<Map>().map((s) => Map<String,dynamic>.from(s)));
-          _more = page['has_more'] == true;
-        }
-      });
-    } catch (_) {
-      await _stopPhone();
-      if (mounted && epoch == _epoch) setState(() {
-        _stream = false; _control = false; _songs.clear(); _more = false; _media = null; _current = null;
-        _error = 'Unable to load live music. Check the paired device permissions and Media Player on the PC.';
-      });
-    } finally { if (mounted && epoch == _epoch) setState(() => _busy = false); }
-  }
-
-  Future<void> _playTrack(Map<String,dynamic> song) async {
-    if (_opening || _busy || !_foreground) return;
-    final id = song['id'];
-    if (id is! String || !LiveServerClient.validTrackId(id)) return;
-    if (_pc) { await _command('play_track', id: id); return; }
-    if (!_stream) return;
-    setState(() { _opening = true; _error = null; });
-    try {
+  const LiveMusicScreen({super.key,required this.player,this.client});
+  final AudioPlayer player;
+  final LiveServerClient? client;
+  static const _storage=FlutterSecureStorage(
+    aOptions:AndroidOptions(migrateWithBackup:true),
+    iOptions:IOSOptions(accessibility:KeychainAccessibility.first_unlock),
+  );
+  static Future<void> open(BuildContext context,{LiveServerClient? client})async{
+    if(mobileLinkAudioActive)return;
+    mobileLinkAudioActive=true;
+    AudioPlayer? player;
+    try{
+      if(client==null){
+        try{
+          final raw=await _storage.read(key:'zmt_live_pair_v1');
+          if(raw!=null)client=LiveServerClient.restore(jsonDecode(raw) as Map<String,dynamic>);
+        }catch(_){}
+      }
+      await releaseLegacyMusicForLink?.call();
       await ensureAudioBackground();
-      if (!mounted || !_foreground) return;
-      final p = _player ??= AudioPlayer();
-      await p.stop();
-      if (!mounted || !_foreground) return;
-      await p.setAudioSource(AudioSource.uri(api.musicUri(id), headers: api.musicHeaders,
-        tag: MediaItem(id: id, title: '${song['title'] ?? 'Track'}',
-          artist: '${song['artist'] ?? ''}', album: '${song['album'] ?? ''}')));
-      if (!mounted || !_foreground || !_stream) { await p.stop(); return; }
-      setState(() => _current = song);
-      unawaited(p.play().catchError((Object _) {
-        if (mounted) setState(() => _error = 'Phone playback failed. Check the audio format and connection.');
-      }));
-    } catch (_) {
-      await _stopPhone();
-      if (mounted) setState(() => _error = 'Could not start phone playback. Stop legacy mobile playback first and check the audio format.');
-    } finally { if (mounted) setState(() => _opening = false); }
+      if(!context.mounted)return;
+      final audio=AudioPlayer();player=audio;final endpoint=client;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder:(_)=>LiveMusicScreen(player:audio,client:endpoint)));
+    }catch(_){
+      if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content:Text('Could not open Desktop music. Close other playback and retry.')));
+    }finally{try{await player?.dispose();}finally{mobileLinkAudioActive=false;}}
   }
-
-  Future<void> _command(String action, {String? id, double? value}) async {
-    if (!_control || _opening || _busy) return;
-    setState(() { _opening = true; _error = null; });
-    try { await api.musicControl(action, id: id, value: value); }
-    catch (_) { if (mounted) setState(() => _error = 'PC command was not confirmed. Refresh status before retrying.'); }
-    finally { if (mounted) { setState(() => _opening = false); unawaited(_status()); } }
-  }
-
-  String _clock(double n) {
-    final s = n.isFinite && n >= 0 ? n.toInt() : 0;
-    return '${s ~/ 60}:${(s % 60).toString().padLeft(2,'0')}';
-  }
-  double _number(Object? n) => n is num && n.isFinite && n >= 0 ? n.toDouble() : 0;
-
   @override
-  void dispose() {
-    ++_epoch; _timer?.cancel(); WidgetsBinding.instance.removeObserver(this);
-    _search.dispose(); final player = _player; _player = null;
-    if (player != null) unawaited(player.dispose());
-    super.dispose();
-  }
-
+  State<LiveMusicScreen> createState()=>_LiveMusicScreenState();
+}
+class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingObserver{
+  final _search=TextEditingController(),_cache=LiveMusicCache();
+  final _songs=<Map<String,dynamic>>[];
+  final _art=<String,Future<Uint8List?>>{};
+  List<Map<String,dynamic>> _downloads=[];
+  Map<String,dynamic>? _current,_media;
+  bool _stream=false,_control=false,_artwork=false,_busy=false,_more=false,_opening=false;
+  bool _foreground=true,_local=false,_statusBusy=false,_cancel=false;
+  int _tab=0,_epoch=0;
+  String? _error,_downloadKey;
+  double _progress=0;
+  Timer? _timer;
+  LiveServerClient? get api=>widget.client;
+  AudioPlayer get p=>widget.player;
   @override
-  Widget build(BuildContext context) {
-    final p = _player;
-    final duration = _number(_media?['duration']);
-    final pos = _number(_media?['position']).clamp(0.0, duration).toDouble();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Z Music · Live'), actions: [
-        IconButton(tooltip: 'Refresh permissions and library', onPressed: _busy || _opening ? null : () => _load(reset: true), icon: const Icon(Icons.refresh)),
-      ]),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        SegmentedButton<bool>(segments: const [
-          ButtonSegment(value: false, label: Text('Phone'), icon: Icon(Icons.phone_android)),
-          ButtonSegment(value: true, label: Text('PC'), icon: Icon(Icons.computer)),
-        ], selected: {_pc}, onSelectionChanged: _opening || _busy ? null : (values) async {
-          await _stopPhone(); if (mounted) setState(() { _pc = values.first; _seek = null; });
+  void initState(){
+    super.initState();WidgetsBinding.instance.addObserver(this);
+    if(api==null)_tab=1;
+    unawaited(_refreshCache());unawaited(_load(reset:true));
+    _timer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_status()));
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    _foreground=state==AppLifecycleState.resumed;
+    if(_foreground)unawaited(_status());
+  }
+  String _message(Object e)=>e is LiveServerException?e.message:
+    e is FormatException?e.message:'Cannot reach Desktop music. Check Tailscale, Mobile Link and music sharing.';
+  Future<void> _refreshCache()async{
+    try{final list=await _cache.list();if(mounted)setState(()=>_downloads=list);}
+    catch(_){if(mounted)setState(()=>_error='Cannot read offline downloads.');}
+  }
+  Future<void> _status()async{
+    final client=api;
+    if(client==null||!mounted||!_foreground||_busy||_opening||_statusBusy)return;
+    _statusBusy=true;final epoch=_epoch;
+    try{
+      final caps=await client.capabilities();final state=await client.state();
+      if(!mounted||epoch!=_epoch)return;
+      final granted=caps['music_streaming']==true;
+      if(!granted&&!_local)await p.stop();
+      if(!mounted||epoch!=_epoch)return;
+      setState((){
+        _stream=granted;_control=caps['remote_actions']==true;_artwork=caps['music_artwork']==true;
+        _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
+        if(!granted){_songs.clear();_more=false;_art.clear();if(!_local)_current=null;}
+      });
+    }catch(e){
+      if(!mounted||epoch!=_epoch)return;
+      if(!_local){try{await p.stop();}catch(_){}}
+      if(mounted&&epoch==_epoch)setState((){
+        _stream=false;_control=false;_artwork=false;_media=null;_songs.clear();_more=false;
+        _art.clear();if(!_local)_current=null;_error=_message(e);
+      });
+    }finally{_statusBusy=false;}
+  }
+  Future<void> _load({required bool reset})async{
+    final client=api;if(client==null||_busy||_opening)return;
+    final epoch=++_epoch;
+    setState((){_busy=true;_error=null;if(reset){_songs.clear();_more=false;_art.clear();}});
+    try{
+      final caps=await client.capabilities();
+      final stream=caps['music_streaming']==true,control=caps['remote_actions']==true;
+      final state=await client.state();
+      final page=stream?await client.musicLibrary(query:_search.text.trim(),offset:_songs.length):null;
+      if(!mounted||epoch!=_epoch)return;
+      if(!stream&&!_local)await p.stop();
+      if(!mounted||epoch!=_epoch)return;
+      setState((){
+        _stream=stream;_control=control;_artwork=caps['music_artwork']==true;
+        _media=state['media'] is Map?Map<String,dynamic>.from(state['media'] as Map):null;
+        if(!stream){_songs.clear();_more=false;if(!_local)_current=null;}
+        if(page!=null){
+          _songs.addAll((page['songs'] as List).whereType<Map>().map((x)=>Map<String,dynamic>.from(x)));
+          _more=page['has_more']==true;
+        }else{_error='On PC open Mobile Link, select your phone, then Enable music for selected phone.';}
+      });
+    }catch(e){if(mounted&&epoch==_epoch)setState((){_stream=false;_control=false;_error=_message(e);});}
+    finally{if(mounted&&epoch==_epoch)setState(()=>_busy=false);}
+  }
+  Map<String,dynamic>? _saved(Map<String,dynamic> song){
+    final client=api,id=song['id'];
+    if(client==null||id is! String||!LiveServerClient.validTrackId(id))return null;
+    final key=client.musicCacheKey(id);
+    for(final item in _downloads){if(item['key']==key)return item;}return null;
+  }
+  Widget _cover(Map<String,dynamic> song,{double size=50}){
+    final local=song['artPath']??_saved(song)?['artPath'];
+    Widget fallback()=>Icon(Icons.music_note,size:size*0.5);
+    final Widget child;
+    if(local is String){
+      child=Image.file(File(local),fit:BoxFit.cover,cacheWidth:384,errorBuilder:(_,__,___)=>fallback());
+    }else{
+      final client=api,id=song['id'];
+      if(!_artwork||client==null||id is! String||!LiveServerClient.validTrackId(id)){
+        child=fallback();
+      }else{
+        // Defer to the mounted tile; avoid fetching the entire desktop catalog.
+        child=_RemoteCover(key:ValueKey(id),load:(){
+          if(_art.length>=80&&!_art.containsKey(id))_art.remove(_art.keys.first);
+          return _art.putIfAbsent(id,()=>fetchLiveArtwork(client,id));
+        },size:size);
+      }
+    }
+    return SizedBox(width:size,height:size,child:ClipRRect(borderRadius:BorderRadius.circular(8),child:child));
+  }
+  Future<void> _play(Map<String,dynamic> song,{bool offline=false})async{
+    if(_opening||_busy)return;
+    final local=offline?song:_saved(song),client=api,id=song['id'];
+    if(id is! String||!LiveServerClient.validTrackId(id))return;
+    if(_tab==2&&!offline){await _command('play_track',id:id);return;}
+    if(local==null&&(!_stream||client==null))return;
+    ++_epoch;setState((){_opening=true;_error=null;});
+    try{
+      await p.stop();if(!mounted)return;
+      final art=local?['artPath'];
+      final tag=MediaItem(id:(local?['key'] as String?)??id,title:'${song['title']??'Track'}',
+        artist:'${song['artist']??''}',album:'${song['album']??''}',artUri:art is String?File(art).uri:null);
+      final AudioSource source;
+      if(local!=null){
+        final file=File(local['localPath'] as String);
+        if(!await file.exists())throw const LiveServerException('Downloaded file is missing.');
+        source=Platform.isIOS?AudioSource.uri(file.uri,tag:tag):LocalFileAudioSource(file,local['mime'] as String,tag:tag);
+      }else{source=LiveRangeAudioSource(client!,id,tag:tag);}
+      await p.setAudioSource(source).timeout(const Duration(seconds:30));
+      if(!mounted)return;
+      setState((){_current=local??song;_local=local!=null;});
+      unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));
+    }catch(e){
+      try{await p.stop();}catch(_){}
+      if(mounted)setState((){_current=null;_error=_message(e);});
+    }finally{if(mounted)setState(()=>_opening=false);}
+  }
+  Future<void> _download(Map<String,dynamic> song)async{
+    final client=api,id=song['id'];if(client==null||!_stream||_downloadKey!=null||id is! String)return;
+    _cancel=false;setState((){_downloadKey=id;_progress=0;_error=null;});
+    try{
+      await _cache.save(client,song,progress:(v){if(mounted)setState(()=>_progress=v);},
+        cancelled:()=>!mounted||_cancel);
+      await _refreshCache();
+    }catch(e){if(mounted)setState(()=>_error=_message(e));}
+    finally{if(mounted)setState(()=>_downloadKey=null);}
+  }
+  Future<void> _remove(Map<String,dynamic> song)async{
+    if(_downloadKey!=null||_opening)return;
+    if(_local&&_current?['key']==song['key']){
+      await p.stop();if(!mounted)return;setState(()=>_current=null);
+    }
+    try{await _cache.remove(song);await _refreshCache();}
+    catch(_){if(mounted)setState(()=>_error='Could not remove download.');}
+  }
+  Future<void> _command(String action,{String? id,double? value})async{
+    final client=api;if(client==null||!_control||_opening||_busy)return;
+    setState((){_opening=true;_error=null;});
+    try{await client.musicControl(action,id:id,value:value);}
+    catch(e){if(mounted)setState(()=>_error=_message(e));}
+    finally{if(mounted){setState(()=>_opening=false);unawaited(_status());}}
+  }
+  double _num(Object? n)=>n is num&&n.isFinite&&n>=0?n.toDouble():0;
+  String _clock(double n){final s=n.toInt();return '${s~/60}:${(s%60).toString().padLeft(2,'0')}';}
+  @override
+  void dispose(){++_epoch;_cancel=true;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);_search.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    final duration=_num(_media?['duration']),position=_num(_media?['position']).clamp(0.0,_num(_media?['duration'])).toDouble();
+    final offline=_tab==1,items=offline?_downloads:_songs;
+    final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
+    return Scaffold(appBar:AppBar(title:const Text('Desktop music'),actions:[
+      IconButton(tooltip:'Refresh',onPressed:_busy||_opening?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
+    ]),body:ListView(padding:const EdgeInsets.all(16),children:[
+      SegmentedButton<int>(segments:const[
+        ButtonSegment(value:0,label:Text('Library'),icon:Icon(Icons.library_music)),
+        ButtonSegment(value:1,label:Text('Downloads'),icon:Icon(Icons.download)),
+        ButtonSegment(value:2,label:Text('PC'),icon:Icon(Icons.computer)),
+      ],selected:{_tab},onSelectionChanged:_opening?null:(v)async{
+        if(v.first==2){await p.stop();if(!mounted)return;}
+        setState(()=>_tab=v.first);
+      }),
+      const SizedBox(height:12),
+      Text(offline?'${_downloads.length} saved · ${(bytes/(1024*1024)).toStringAsFixed(1)} MiB':
+        api==null?'Pair using Mobile Link first.':_stream?'Desktop library connected':'Desktop library unavailable'),
+      if(_error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+      if(_downloadKey!=null)...[
+        LinearProgressIndicator(value:_progress),
+        TextButton(onPressed:(){_cancel=true;},child:Text('Cancel download · ${(_progress*100).round()}%')),
+      ],
+      if(_current!=null&&_tab!=2)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(children:[
+        _cover(_current!,size:160),
+        Text('${_current!['title']}',style:Theme.of(context).textTheme.titleLarge),
+        Text(_local?'Playing from Downloads':'Streaming from PC'),
+        StreamBuilder<Duration>(stream:p.positionStream,builder:(context,snapshot){
+          final max=(p.duration?.inMilliseconds??0).toDouble(),pos=(snapshot.data?.inMilliseconds??0).toDouble();
+          return Column(children:[
+            if(max>0)Slider(value:pos.clamp(0.0,max).toDouble(),max:max,onChanged:_opening?null:(v)=>unawaited(p.seek(Duration(milliseconds:v.round())).catchError((Object _){}))),
+            Text('${_clock(pos/1000)} / ${_clock(max/1000)}'),
+          ]);
         }),
-        const SizedBox(height: 12),
-        Text(_pc ? (_control ? 'PC controls enabled' : 'PC control not granted') :
-          (_stream ? 'Phone streaming enabled' : 'Streaming not granted')),
-        if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-        if (!_stream && !_control) const Text('Open Media Player 1.5.1 on PC and enable the Live Server music switches and this device’s permissions.'),
-        if (_pc) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-          Text('${_media?['title'] ?? 'PC status not shared'}', style: Theme.of(context).textTheme.titleLarge),
-          if (duration > 0) Slider(value: (_seek ?? pos).clamp(0.0,duration).toDouble(), max: duration,
-            onChanged: !_control || _opening ? null : (v) => setState(() => _seek = v),
-            onChangeEnd: !_control || _opening ? null : (v) {setState(() => _seek = null); unawaited(_command('seek', value: v));}),
-          Text('${_clock(pos)} / ${_clock(duration)}'),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            IconButton(tooltip: 'Previous', onPressed: _control && !_opening ? () => _command('previous') : null, icon: const Icon(Icons.skip_previous)),
-            IconButton(tooltip: 'Play', onPressed: _control && !_opening ? () => _command('play') : null, icon: const Icon(Icons.play_arrow)),
-            IconButton(tooltip: 'Pause', onPressed: _control && !_opening ? () => _command('pause') : null, icon: const Icon(Icons.pause)),
-            IconButton(tooltip: 'Next', onPressed: _control && !_opening ? () => _command('next') : null, icon: const Icon(Icons.skip_next)),
-          ]),
-        ]))),
-        if (!_pc && p != null && _current != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-          Text('${_current!['title']}', style: Theme.of(context).textTheme.titleLarge),
-          Text('${_current!['artist'] ?? ''}'),
-          StreamBuilder<Duration>(stream: p.positionStream, builder: (context,snapshot) {
-            final max = (p.duration?.inMilliseconds ?? 0).toDouble();
-            final position = (snapshot.data?.inMilliseconds ?? 0).toDouble();
-            return Column(children: [
-              if (max > 0) Slider(value: position.clamp(0.0,max).toDouble(), max: max,
-                onChanged: !_stream || _opening ? null : (v) => unawaited(p.seek(Duration(milliseconds: v.round())).catchError((Object _) {}))),
-              Text('${_clock(position/1000)} / ${_clock(max/1000)}'),
-            ]);
-          }),
-          StreamBuilder<bool>(stream: p.playingStream, builder: (context,snapshot) => IconButton(
-            tooltip: snapshot.data == true ? 'Pause' : 'Play',
-            onPressed: !_stream || _opening ? null : () {
-              if (p.playing) { unawaited(p.pause()); } else { unawaited(p.play().catchError((Object _) {})); }
-            }, icon: Icon(snapshot.data == true ? Icons.pause_circle : Icons.play_circle), iconSize: 48)),
-        ]))),
-        const SizedBox(height: 12),
-        if (_stream) ...[
-          TextField(controller: _search, maxLength: 200, textInputAction: TextInputAction.search,
-            onSubmitted: (_) => _load(reset: true),
-            decoration: InputDecoration(labelText: 'Search PC library', suffixIcon: IconButton(
-              onPressed: _busy || _opening ? null : () => _load(reset: true), icon: const Icon(Icons.search)))),
-          for (final song in _songs) Card(child: ListTile(
-            leading: const Icon(Icons.music_note), title: Text('${song['title'] ?? 'Track'}'),
-            subtitle: Text('${song['artist'] ?? ''} · ${song['album'] ?? ''}'),
-            trailing: Text(_clock(_number(song['duration']))),
-            enabled: !_opening && !_busy && (!_pc || _control), onTap: () => _playTrack(song))),
-          if (_more) OutlinedButton(onPressed: _busy || _opening ? null : () => _load(reset: false), child: const Text('Load more')),
-          if (!_busy && _songs.isEmpty) const Text('No tracks found.'),
-        ],
-        if (_busy || _opening) const Center(child: CircularProgressIndicator()),
-        const SizedBox(height: 8),
-        const Text('Phone playback stops when leaving this screen or backgrounding the app. Use only your private Tailscale network.'),
-      ]),
-    );
+        StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>IconButton(
+          onPressed:_opening?null:(){if(p.playing){unawaited(p.pause());}else{unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));}},
+          icon:Icon(snapshot.data==true?Icons.pause_circle:Icons.play_circle),iconSize:48)),
+      ]))),
+      if(_tab==2)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(children:[
+        Text('${_media?['title']??'PC playback status not shared'}'),
+        if(duration>0)Slider(value:position,max:duration,onChanged:_control&&!_opening?(v){}:null,onChangeEnd:_control&&!_opening?(v)=>_command('seek',value:v):null),
+        Text('${_clock(position)} / ${_clock(duration)}'),
+        Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          for(final action in ['previous','play','pause','next'])IconButton(tooltip:action,
+            onPressed:_control&&!_opening?()=>_command(action):null,
+            icon:Icon({'previous':Icons.skip_previous,'play':Icons.play_arrow,'pause':Icons.pause,'next':Icons.skip_next}[action])),
+        ]),
+      ]))),
+      if(!offline&&_stream)TextField(controller:_search,maxLength:200,textInputAction:TextInputAction.search,
+        onSubmitted:(_)=>_load(reset:true),decoration:InputDecoration(labelText:'Search PC library',suffixIcon:IconButton(onPressed:()=>_load(reset:true),icon:const Icon(Icons.search)))),
+      for(final song in items)Card(child:ListTile(
+        leading:_cover(song),title:Text('${song['title']??'Track'}'),subtitle:Text('${song['artist']??''} · ${song['album']??''}'),
+        enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
+        trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloadKey!=null?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
+          _saved(song)!=null?const Icon(Icons.check_circle_outline):
+          IconButton(tooltip:'Save for offline playback',onPressed:_stream&&_downloadKey==null?()=>_download(song):null,icon:const Icon(Icons.download)),
+      )),
+      if(!offline&&_more)OutlinedButton(onPressed:_busy?null:()=>_load(reset:false),child:const Text('Load more')),
+      if(items.isEmpty&&!_busy)Text(offline?'No offline tracks saved. Download songs from Library.':'No tracks available. Open Media Center and refresh.'),
+      if(_busy||_opening)const Center(child:CircularProgressIndicator()),
+      const SizedBox(height:12),
+      const Text('Downloads retain original audio and metadata. Covers are saved on this phone. 250 MiB per track, 5 GiB total. No PC or Tailscale needed for saved tracks. Playback stops when leaving this page.'),
+    ]));
   }
+}
+class _RemoteCover extends StatefulWidget{
+  const _RemoteCover({super.key,required this.load,required this.size});
+  final Future<Uint8List?> Function() load;
+  final double size;
+  @override
+  State<_RemoteCover> createState()=>_RemoteCoverState();
+}
+class _RemoteCoverState extends State<_RemoteCover>{
+  late final Future<Uint8List?> _future=widget.load();
+  @override
+  Widget build(BuildContext context)=>FutureBuilder<Uint8List?>(future:_future,builder:(_,snapshot){
+    final bytes=snapshot.data;
+    return bytes==null?Icon(Icons.music_note,size:widget.size*0.5):
+      Image.memory(bytes,fit:BoxFit.cover,cacheWidth:384,errorBuilder:(_,__,___)=>Icon(Icons.music_note,size:widget.size*0.5));
+  });
 }

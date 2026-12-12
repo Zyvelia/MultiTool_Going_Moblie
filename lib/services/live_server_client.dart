@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 
 /// Protocol 1: private Tailscale IPv4 transport with optional MagicDNS alias.
 /// Resolve the alias once and pin the endpoint before sending credentials.
@@ -227,6 +228,14 @@ class LiveServerClient {
     return base.replace(path: '/api/v1/music/stream', queryParameters: {'id': id});
   }
   Map<String, String> get musicHeaders => {'Authorization': 'Bearer $_code'};
+  String musicCacheKey(String id) {
+    if (!validTrackId(id)) throw const FormatException('Invalid track ID.');
+    return sha256.convert(utf8.encode('zmt-music-v1:$_code:$id')).toString();
+  }
+  Uri musicArtworkUri(String id) {
+    if (!validTrackId(id)) throw const FormatException('Invalid track ID.');
+    return base.replace(path:'/api/v1/music/artwork',queryParameters:{'id':id});
+  }
 
   Future<void> musicControl(String action, {String? id, double? value}) async {
     if (!const {'play','pause','next','previous','seek','play_track'}.contains(action)) {

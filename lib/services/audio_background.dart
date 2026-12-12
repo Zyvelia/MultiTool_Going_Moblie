@@ -39,3 +39,7 @@ Future<void> _start() async {
     rethrow;
   }
 }
+
+// Transfer ownership of the single just_audio_background player.
+bool mobileLinkAudioActive = false;
+Future<void> Function()? releaseLegacyMusicForLink;
