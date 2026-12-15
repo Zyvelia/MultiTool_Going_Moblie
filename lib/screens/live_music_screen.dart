@@ -192,15 +192,17 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     if(_scroll.hasClients)_scroll.jumpTo(0);
     unawaited(_load(reset:true));
   }
-  Future<void> _downloadMatching()async{
+  Future<void> _downloadMatching({bool entireLibrary=false})async{
     final client=api;
     if(client==null||!_stream||_downloading||_busy||_opening)return;
-    final view=_group==null?'songs':_view,group=_group,query=_query,sort=_sort;
+    // Entire-library mode deliberately ignores the active search, browse view, and group.
+    final view=entireLibrary?'songs':(_group==null?'songs':_view);
+    final group=entireLibrary?null:_group,query=entireLibrary?'':_query,sort=entireLibrary?'title':_sort;
     final playlistRevision=_playlist?['revision'] as String?;
-    final description=view=='playlists'?(_playlist?['name'] as String? ?? 'playlist'):group??(query.isEmpty?'entire library':'current search');
+    final description=entireLibrary?'entire desktop music library':view=='playlists'?(_playlist?['name'] as String? ?? 'playlist'):group??(query.isEmpty?'entire library':'current search');
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Download matching music?'),
-      content:Text('Save $description to this phone, including tracks not yet loaded. Existing downloads will be skipped. Available device storage applies.'),
+      title:Text(entireLibrary?'Download entire library?':'Download matching music?'),
+      content:Text('Save $description to this phone, including tracks not yet loaded. Downloads run one at a time to keep playback and the interface responsive. Existing downloads will be skipped; available device storage applies.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
       FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Download'))]));
     if(yes!=true||!mounted||_downloading||_busy||!_stream)return;
@@ -406,7 +408,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final duration=_num(_media?['duration']),position=_num(_media?['position']).clamp(0.0,_num(_media?['duration'])).toDouble();
     final offline=_tab==1,items=offline?_downloads:(_groupList?_groups:_songs);
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
-    return Scaffold(appBar:AppBar(title:const Text('Music'),actions:[
+    return Scaffold(appBar:AppBar(title:const Text('Music Studio'),centerTitle:false,actions:[
       if(api!=null)IconButton(tooltip:'YouTube watchers',icon:const Icon(Icons.subscriptions_outlined),onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>RemoteWatchersScreen(client:api!)))),
       IconButton(tooltip:'Refresh',onPressed:_busy||_opening||_bulk?null:(){unawaited(_refreshCache());unawaited(_load(reset:true));},icon:const Icon(Icons.refresh)),
     ]),body:CustomScrollView(controller:_scroll,slivers:[SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
@@ -419,30 +421,60 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         setState(()=>_tab=v.first);
       }),
       const SizedBox(height:12),
-      Text(offline?'${_downloads.length} saved · ${(bytes/(1024*1024)).toStringAsFixed(1)} MiB':
-        api==null?'Pair from Mobile Link on the home screen. Saved downloads work without pairing.':_stream?'Desktop library connected':'Desktop library unavailable'),
+      Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:12),decoration:BoxDecoration(
+        color:Theme.of(context).colorScheme.surfaceContainerLow,borderRadius:BorderRadius.circular(16)),
+        child:Row(children:[Icon(offline?Icons.offline_pin_outlined:Icons.library_music_rounded,
+          color:Theme.of(context).colorScheme.primary),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(offline?'${_downloads.length} tracks saved':'Your music collection',style:Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight:FontWeight.w700)),
+          Text(offline?'${(bytes/(1024*1024)).toStringAsFixed(1)} MiB available offline':api==null?'Pair from Mobile Link on the home screen.':_stream?'Desktop library connected':'Desktop library unavailable',
+            style:Theme.of(context).textTheme.bodySmall?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant))]))])),
       if(!offline&&_total!=null)Text(_groupList?'$_groupTotal groups · $_total tracks':'$_total tracks · ${_songs.length} loaded'),
       if(_error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
       if(_downloading)...[
-        if(_bulk)Text('Download batch: $_batchDone / $_batchTotal processed'),
+        if(_bulk)Text('Library download · $_batchDone / $_batchTotal processed',style:Theme.of(context).textTheme.titleSmall),
+        if(_downloadKey!=null)Text('Saving current track · ${(_progress*100).round()}%'),
         LinearProgressIndicator(value:_progress),
         TextButton(onPressed:(){_cancel=true;},child:Text('Cancel download · ${(_progress*100).round()}%')),
       ],
-      if(_current!=null&&_tab!=2)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(children:[
-        _cover(_current!,size:160),
-        Text('${_current!['title']}',style:Theme.of(context).textTheme.titleLarge),
-        Text(_local?'Playing from Downloads':'Streaming from PC'),
-        StreamBuilder<Duration>(stream:p.positionStream,builder:(context,snapshot){
-          final max=(p.duration?.inMilliseconds??0).toDouble(),pos=(snapshot.data?.inMilliseconds??0).toDouble();
-          return Column(children:[
-            if(max>0)Slider(value:pos.clamp(0.0,max).toDouble(),max:max,onChanged:_opening?null:(v)=>unawaited(p.seek(Duration(milliseconds:v.round())).catchError((Object _){}))),
-            Text('${_clock(pos/1000)} / ${_clock(max/1000)}'),
-          ]);
-        }),
-        StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>IconButton(
-          onPressed:_opening?null:(){if(p.playing){unawaited(p.pause());}else{unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));}},
-          icon:Icon(snapshot.data==true?Icons.pause_circle:Icons.play_circle),iconSize:48)),
-      ]))),
+      if(_current!=null&&_tab!=2)Container(
+        margin:const EdgeInsets.only(top:16,bottom:8),padding:const EdgeInsets.all(18),
+        decoration:BoxDecoration(
+          borderRadius:BorderRadius.circular(24),
+          gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,
+            colors:[Theme.of(context).colorScheme.primaryContainer.withValues(alpha:.92),
+              Theme.of(context).colorScheme.surfaceContainerHighest]),
+          border:Border.all(color:Theme.of(context).colorScheme.outlineVariant.withValues(alpha:.55))),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Row(children:[Icon(Icons.graphic_eq,color:Theme.of(context).colorScheme.primary),
+            const SizedBox(width:8),Text('NOW PLAYING',style:Theme.of(context).textTheme.labelLarge?.copyWith(letterSpacing:1.4)),
+            const Spacer(),if(_local)const Chip(avatar:Icon(Icons.offline_bolt,size:15),label:Text('Offline'))]),
+          const SizedBox(height:16),Center(child:ClipRRect(borderRadius:BorderRadius.circular(20),
+            child:Container(width:220,height:220,decoration:BoxDecoration(boxShadow:[BoxShadow(
+              color:Colors.black.withValues(alpha:.20),blurRadius:24,offset:const Offset(0,10))]),
+              child:_cover(_current!,size:220)))),
+          const SizedBox(height:18),
+          Text('${_current!['title']}',textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,
+            style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
+          const SizedBox(height:4),Text('${_current!['artist']??'Unknown artist'} · ${_current!['album']??'Unknown album'}',
+            textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,
+            style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
+          StreamBuilder<Duration>(stream:p.positionStream,builder:(context,snapshot){
+            final max=(p.duration?.inMilliseconds??0).toDouble(),pos=(snapshot.data?.inMilliseconds??0).toDouble();
+            return Column(children:[
+              if(max>0)Slider(value:pos.clamp(0.0,max).toDouble(),max:max,
+                onChanged:_opening?null:(v)=>unawaited(p.seek(Duration(milliseconds:v.round())).catchError((Object _){}))),
+              Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+                Text(_clock(pos/1000),style:Theme.of(context).textTheme.labelSmall),
+                Text(_clock(max/1000),style:Theme.of(context).textTheme.labelSmall)]),
+            ]);
+          }),
+          const SizedBox(height:6),
+          Center(child:StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>FilledButton(
+            style:FilledButton.styleFrom(shape:const CircleBorder(),padding:const EdgeInsets.all(19)),
+            onPressed:_opening?null:(){if(p.playing){unawaited(p.pause());}else{unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));}},
+            child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,size:34)))),
+          Center(child:Text(_local?'Playing from this phone':'Streaming from your PC',style:Theme.of(context).textTheme.labelSmall)),
+        ])),
       if(_tab==2)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(children:[
         Text('${_media?['title']??'PC playback status not shared'}'),
         if(duration>0)Slider(value:position,max:duration,onChanged:_control&&!_opening?(v){}:null,onChangeEnd:_control&&!_opening?(v)=>_command('seek',value:v):null),
@@ -454,6 +486,11 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
         ]),
       ]))),
       if(!offline&&_stream)...[
+        const SizedBox(height:12),
+        FilledButton.icon(
+          style:FilledButton.styleFrom(minimumSize:const Size.fromHeight(54),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16))),
+          onPressed:_downloading||_busy||_opening?null:()=>_downloadMatching(entireLibrary:true),
+          icon:const Icon(Icons.downloading_rounded),label:const Text('Download entire library')),
         if(!_playlistView)TextField(controller:_search,maxLength:200,enabled:!_busy&&!_bulk,
           buildCounter:(context,{required currentLength,required isFocused,required maxLength})=>null,
           textInputAction:TextInputAction.search,onSubmitted:(_)=>_load(reset:true),
@@ -474,23 +511,36 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
               DropdownMenuItem(value:'duration',child:Text('Longest first'))],
             onChanged:_busy||_opening||_bulk?null:(v){if(v!=null){setState(()=>_sort=v);_load(reset:true);}}),
         ],
-        if(!_groupList)OutlinedButton.icon(onPressed:_downloading||_busy||_opening?null:_downloadMatching,
-          icon:const Icon(Icons.download_for_offline),label:const Text('Download all matching tracks')),
+        if(!_groupList&&!_playlistView) ...[
+          const SizedBox(height:4),
+          Align(alignment:Alignment.center,child:TextButton.icon(
+            onPressed:_downloading||_busy||_opening||!_stream?null:()=>_downloadMatching(),
+            icon:const Icon(Icons.filter_alt_outlined,size:18),label:const Text('Download current search / selection'))),
+        ],
       ],
     ])),
     SliverPadding(padding:const EdgeInsets.symmetric(horizontal:16),sliver:SliverList(
       delegate:SliverChildBuilderDelegate((context,index){
         final song=items[index];
-        if(_groupList)return Card(child:ListTile(leading:const Icon(Icons.folder_outlined),
-          title:Text('${song['name']}'),subtitle:Text('${song['count']} tracks'),
-          trailing:_playlistView&&_playlistEdit?PopupMenuButton<String>(enabled:!_busy&&!_opening&&!_downloading,onSelected:(action)=>_playlistAction(action,song),itemBuilder:(_)=>const [PopupMenuItem(value:'rename',child:Text('Rename')),PopupMenuItem(value:'delete',child:Text('Delete playlist'))]):const Icon(Icons.chevron_right),onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song[_playlistView?'id':'name'] as String)));
-        return Card(child:ListTile(
-          leading:_cover(song),title:Text('${song['title']??'Track'}'),
-          subtitle:Text('${song['artist']??''} · ${song['album']??''}${song['legacyId'] is int?' · Previous download':''}'),
+        if(_groupList)return Card(
+          margin:const EdgeInsets.only(bottom:8),clipBehavior:Clip.antiAlias,
+          shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),
+          child:ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:14,vertical:5),
+            leading:Container(width:46,height:46,decoration:BoxDecoration(color:Theme.of(context).colorScheme.primaryContainer,borderRadius:BorderRadius.circular(13)),
+              child:Icon(Icons.folder_rounded,color:Theme.of(context).colorScheme.primary)),
+            title:Text('${song['name']}',style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text('${song['count']} tracks'),
+            trailing:_playlistView&&_playlistEdit?PopupMenuButton<String>(enabled:!_busy&&!_opening&&!_downloading,onSelected:(action)=>_playlistAction(action,song),itemBuilder:(_)=>const [PopupMenuItem(value:'rename',child:Text('Rename')),PopupMenuItem(value:'delete',child:Text('Delete playlist'))]):const Icon(Icons.chevron_right),onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song[_playlistView?'id':'name'] as String)));
+        return Card(margin:const EdgeInsets.only(bottom:8),clipBehavior:Clip.antiAlias,
+          color:Theme.of(context).colorScheme.surfaceContainerLow,
+          shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),child:ListTile(
+          contentPadding:const EdgeInsets.symmetric(horizontal:12,vertical:5),
+          leading:_cover(song,size:56),title:Text('${song['title']??'Track'}',maxLines:1,overflow:TextOverflow.ellipsis,
+            style:const TextStyle(fontWeight:FontWeight.w700)),
+          subtitle:Text('${song['artist']??'Unknown artist'} · ${song['album']??'Unknown album'}${song['legacyId'] is int?' · Previous download':''}',maxLines:2,overflow:TextOverflow.ellipsis),
           enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
           trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloading?null:()=>_remove(song),icon:const Icon(Icons.delete_outline)):
-            _playlistEdit?_trackActions(song):_saved(song)!=null?const Icon(Icons.check_circle_outline):
-            IconButton(tooltip:'Save for offline playback',onPressed:_stream&&!_downloading?()=>_download(song):null,icon:const Icon(Icons.download)),
+            _playlistEdit?_trackActions(song):_saved(song)!=null?Icon(Icons.check_circle_rounded,color:Theme.of(context).colorScheme.primary):
+            IconButton(tooltip:'Save for offline playback',onPressed:_stream&&!_downloading?()=>_download(song):null,icon:const Icon(Icons.download_rounded)),
         ));
       },childCount:items.length))),
     SliverPadding(padding:const EdgeInsets.all(16),sliver:SliverList.list(children:[
