@@ -1,3 +1,9 @@
+## Mobile music experience redesign
+
+- Rebuilt the Z Music screen with a dark violet visual system, artwork-led track rows, clearer Library / Downloads / PC navigation, and improved offline-library status.
+- Added a persistent mini-player above bottom navigation and a compact now-playing panel with seek and playback controls.
+- Retained the existing Mobile Link streaming, desktop controls, playlist browsing, download queue, cached artwork, and offline playback paths.
+
 # Changelog
 
 ## Unreleased
