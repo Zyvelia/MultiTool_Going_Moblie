@@ -15,3 +15,8 @@
 - The bulk operation downloads all tracks in the desktop music library, not only the currently visible page.
 - Device storage remains the limiting factor. A download can be cancelled; already completed tracks remain saved.
 - Flutter/Dart tooling was not available in the editing environment, so a Flutter build/test run could not be performed here. Static source checks and the desktop artwork contract test passed.
+
+## Visual refresh — December 2026
+- Reworked the music area into a deep navy / teal visual system with brighter mint accents, layered gradients, and more consistent contrast.
+- Updated library and offline surfaces, browse chips, action buttons, mini-player, and full-screen Now Playing backdrop.
+- Preserved existing playback, queue, offline cache, playlists, Mobile Link, and iOS background audio integrations.

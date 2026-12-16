@@ -501,14 +501,14 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
     final titles=['Your library','Offline music','PC connection'];
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0C12),
+      backgroundColor: const Color(0xFF080A12),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0D0C12),
+        backgroundColor: const Color(0xFF080A12),
         surfaceTintColor: Colors.transparent,
         titleSpacing:20,
         title:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          const Text('Z MUSIC',style:TextStyle(fontSize:12,fontWeight:FontWeight.w800,letterSpacing:2.2,color:Color(0xFFB9A0FF))),
-          Text(titles[_tab],style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800,color:Colors.white)),
+          const Text('Z  /  AUDIO',style:TextStyle(fontSize:10,fontWeight:FontWeight.w900,letterSpacing:2.8,color:Color(0xFF83E7D3))),
+          Text(titles[_tab],style:const TextStyle(fontSize:23,fontWeight:FontWeight.w800,color:Colors.white,letterSpacing:-.5)),
         ]),
         actions:[
           if(api!=null)IconButton(tooltip:'YouTube watchers',icon:const Icon(Icons.subscriptions_outlined),
@@ -519,25 +519,25 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
           const SizedBox(width:6),
         ],
       ),
-      body:CustomScrollView(controller:_scroll,slivers:[
+      body:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xFF101B28),Color(0xFF090D16),Color(0xFF080A12)],stops:[0,.34,1])),child:CustomScrollView(controller:_scroll,slivers:[
         SliverPadding(padding:const EdgeInsets.fromLTRB(18,8,18,12),sliver:SliverList.list(children:[
           if(_tab!=2)...[
             Container(
               padding:const EdgeInsets.all(18),
               decoration:BoxDecoration(
                 gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,
-                  colors:[Color(0xFF30204B),Color(0xFF191522),Color(0xFF15131B)]),
+                  colors:[Color(0xFF164B50),Color(0xFF172A38),Color(0xFF151B29)]),
                 borderRadius:BorderRadius.circular(24),
-                border:Border.all(color:const Color(0xFF51406B).withValues(alpha:.65)),
+                border:Border.all(color:const Color(0xFF4F9C98).withValues(alpha:.42)),
               ),
               child:Row(children:[
                 Container(width:52,height:52,decoration:BoxDecoration(
-                  color:const Color(0xFF9A75F5).withValues(alpha:.16),borderRadius:BorderRadius.circular(17)),
-                  child:Icon(offline?Icons.offline_pin_rounded:Icons.graphic_eq_rounded,color:const Color(0xFFC4AEFF),size:27)),
+                  color:const Color(0xFF83E7D3).withValues(alpha:.13),borderRadius:BorderRadius.circular(17)),
+                  child:Icon(offline?Icons.offline_pin_rounded:Icons.graphic_eq_rounded,color:const Color(0xFF83E7D3),size:27)),
                 const SizedBox(width:14),
                 Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                   Text(offline?'READY WITHOUT WI-FI':'YOUR MUSIC SPACE',style:const TextStyle(
-                    color:Color(0xFFC8B5FF),fontSize:10,fontWeight:FontWeight.w800,letterSpacing:1.4)),
+                    color:Color(0xFF9CEBDD),fontSize:10,fontWeight:FontWeight.w800,letterSpacing:1.4)),
                   const SizedBox(height:5),
                   Text(offline?'${_downloads.length} tracks downloaded':'${_total??_songs.length} tracks in your collection',
                     style:const TextStyle(color:Colors.white,fontSize:17,fontWeight:FontWeight.w800)),
@@ -578,7 +578,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
           if(!offline&&_stream)...[
             Row(children:[
               const Expanded(child:Text('BROWSE MUSIC',style:TextStyle(color:Colors.white,fontSize:14,fontWeight:FontWeight.w800,letterSpacing:1))),
-              IconButton(tooltip:'Filter by title, artist, or album',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFFC3ADFF))),
+              IconButton(tooltip:'Filter by title, artist, or album',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFF83E7D3))),
               if(_total!=null)Text('$_total tracks',style:const TextStyle(color:Colors.white54,fontSize:12)),
             ]),
             const SizedBox(height:10),
@@ -587,15 +587,15 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
               textInputAction:TextInputAction.search,onSubmitted:(_)=>_load(reset:true),
               style:const TextStyle(color:Colors.white),
               decoration:InputDecoration(hintText:'Search songs, artists, albums',
-                hintStyle:const TextStyle(color:Colors.white38),prefixIcon:const Icon(Icons.search_rounded,color:Color(0xFFBCA5FF)),
+                hintStyle:const TextStyle(color:Colors.white38),prefixIcon:const Icon(Icons.search_rounded,color:Color(0xFF83E7D3)),
                 suffixIcon:IconButton(onPressed:_busy||_bulk?null:()=>_load(reset:true),icon:const Icon(Icons.arrow_forward_rounded)),
-                filled:true,fillColor:const Color(0xFF1A1821),border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none))),
+                filled:true,fillColor:const Color(0xFF15212C),border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none))),
             const SizedBox(height:10),
             if(_browse||_playlists)SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
               for(final v in ['songs',if(_browse)...['artists','albums','folders'],if(_playlists)'playlists'])
                 Padding(padding:const EdgeInsets.only(right:7),child:ChoiceChip(
                   label:Text(v[0].toUpperCase()+v.substring(1)),selected:_view==v,
-                  selectedColor:const Color(0xFF59417F),backgroundColor:const Color(0xFF211E29),
+                  selectedColor:const Color(0xFF245B5A),backgroundColor:const Color(0xFF17232E),
                   labelStyle:TextStyle(color:_view==v?Colors.white:Colors.white70),
                   onSelected:_busy||_opening||_bulk?null:(_)=>_browseTo(v))),
             ])),
@@ -615,13 +615,13 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
             const SizedBox(height:8),
             Row(children:[
               Expanded(child:FilledButton.icon(
-                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF7955C8),foregroundColor:Colors.white,
+                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF287F78),foregroundColor:Colors.white,
                   minimumSize:const Size.fromHeight(50),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
                 onPressed:_opening||_busy||_filtered(_tab==1?_downloads:_songs).isEmpty?null:_shufflePlay,
                 icon:const Icon(Icons.shuffle_rounded),label:const Text('Shuffle play'))),
               const SizedBox(width:9),
               Expanded(child:OutlinedButton.icon(
-                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFFC7B2FF),
+                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFF9CEBDD),
                   minimumSize:const Size.fromHeight(50),side:const BorderSide(color:Color(0xFF69518A)),
                   shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
                 onPressed:_opening||_busy||_filtered(_tab==1?_downloads:_songs).isEmpty
@@ -647,7 +647,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
               style:const TextStyle(color:Colors.white70,fontWeight:FontWeight.w600)),
             const SizedBox(height:7),
             ClipRRect(borderRadius:BorderRadius.circular(20),child:LinearProgressIndicator(value:_progress,
-              minHeight:7,backgroundColor:const Color(0xFF34303D),color:const Color(0xFFB79AFF))),
+              minHeight:7,backgroundColor:const Color(0xFF34303D),color:const Color(0xFF83E7D3))),
             Align(alignment:Alignment.centerRight,child:TextButton(onPressed:(){_cancel=true;},
               child:const Text('Cancel download',style:TextStyle(color:Color(0xFFFFB8C0))))),
           ],
@@ -655,17 +655,17 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
             Row(children:[
               const Expanded(child:Text('SAVED ON THIS DEVICE',style:TextStyle(color:Colors.white,fontSize:13,fontWeight:FontWeight.w800,letterSpacing:1))),
               Text('${items.length} shown',style:const TextStyle(color:Colors.white54,fontSize:12)),
-              IconButton(tooltip:'Filter downloads',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFFC3ADFF))),
+              IconButton(tooltip:'Filter downloads',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFF83E7D3))),
             ]),
             const SizedBox(height:10),
             Row(children:[
               Expanded(child:FilledButton.icon(
-                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF7955C8),foregroundColor:Colors.white),
+                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF287F78),foregroundColor:Colors.white),
                 onPressed:items.isEmpty?null:()=>_shufflePlay(),
                 icon:const Icon(Icons.shuffle_rounded),label:const Text('Shuffle downloads'))),
               const SizedBox(width:8),
               Expanded(child:OutlinedButton.icon(
-                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFFC7B2FF)),
+                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFF9CEBDD)),
                 onPressed:items.isEmpty?null:()=>_openTrack(items.first,offline:true),
                 icon:const Icon(Icons.play_arrow_rounded),label:const Text('Play downloads'))),
             ]),
@@ -677,7 +677,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
             final song=items[index];
             if(_groupList)return Container(
               margin:const EdgeInsets.only(bottom:9),decoration:BoxDecoration(color:const Color(0xFF191720),
-                borderRadius:BorderRadius.circular(17),border:Border.all(color:const Color(0xFF302B39))),
+                borderRadius:BorderRadius.circular(17),border:Border.all(color:const Color(0xFF263A46))),
               child:ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:14,vertical:5),
                 leading:Container(width:48,height:48,decoration:BoxDecoration(color:const Color(0xFF302447),borderRadius:BorderRadius.circular(14)),
                   child:const Icon(Icons.folder_rounded,color:Color(0xFFC5AEFF))),
@@ -690,8 +690,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
                 onTap:_busy||_bulk?null:()=>_browseTo(_view,group:song[_playlistView?'id':'name'] as String)));
             return Container(
               margin:const EdgeInsets.only(bottom:9),decoration:BoxDecoration(
-                color:const Color(0xFF191720),borderRadius:BorderRadius.circular(17),
-                border:Border.all(color:const Color(0xFF302B39))),
+                color:const Color(0xFF151F2B),borderRadius:BorderRadius.circular(18),
+                border:Border.all(color:const Color(0xFF263A46))),
               child:ListTile(contentPadding:const EdgeInsets.fromLTRB(10,7,8,7),
                 leading:ClipRRect(borderRadius:BorderRadius.circular(12),child:SizedBox(
                   width:58,height:58,child:_cover(song,size:58))),
@@ -706,7 +706,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
                   _playlistEdit?_trackActions(song):_saved(song)!=null
                     ?const Icon(Icons.check_circle_rounded,color:Color(0xFFB89AFF))
                     :IconButton(tooltip:'Save for offline playback',onPressed:_stream&&!_downloading?()=>_download(song):null,
-                      icon:const Icon(Icons.download_rounded,color:Color(0xFFC3ADFF))),
+                      icon:const Icon(Icons.download_rounded,color:Color(0xFF83E7D3))),
               ));
           },childCount:items.length))),
         SliverPadding(padding:const EdgeInsets.fromLTRB(18,0,18,112),sliver:SliverList.list(children:[
@@ -720,20 +720,20 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
             Text(offline?'Save tracks from your library to play them anywhere.':'Open Media Center on your PC, then refresh the library.',
               textAlign:TextAlign.center,style:const TextStyle(color:Colors.white54,fontSize:12)),
           ])),
-          if(_busy||_opening)const Padding(padding:EdgeInsets.all(22),child:Center(child:CircularProgressIndicator(color:Color(0xFFB79AFF)))),
+          if(_busy||_opening)const Padding(padding:EdgeInsets.all(22),child:Center(child:CircularProgressIndicator(color:Color(0xFF83E7D3)))),
           const SizedBox(height:10),
           const Text('Offline tracks are stored on this phone with their artwork and metadata. Saved music plays without a PC connection or Tailscale.',
             textAlign:TextAlign.center,style:TextStyle(color:Colors.white38,fontSize:11,height:1.5)),
         ])),
-      ]),
+      ])),
       bottomNavigationBar:Container(
-        decoration:const BoxDecoration(color:Color(0xFF15131B),border:Border(top:BorderSide(color:Color(0xFF302B39)))),
+        decoration:const BoxDecoration(color:Color(0xFF0D1721),border:Border(top:BorderSide(color:Color(0xFF263A46)))),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
           if(_current!=null&&_tab!=2)Container(
-            margin:const EdgeInsets.fromLTRB(12,8,12,2),
+            margin:const EdgeInsets.fromLTRB(12,8,12,5),
             padding:const EdgeInsets.symmetric(horizontal:10,vertical:7),
-            decoration:BoxDecoration(color:const Color(0xFF282136),borderRadius:BorderRadius.circular(15),
-              border:Border.all(color:const Color(0xFF58466F))),
+            decoration:BoxDecoration(color:const Color(0xFF1A3038),borderRadius:BorderRadius.circular(17),
+              border:Border.all(color:const Color(0xFF386C6C))),
             child:Material(color:Colors.transparent,child:InkWell(
               borderRadius:BorderRadius.circular(15),onTap:_showNowPlaying,
               child:Row(children:[
@@ -748,12 +748,12 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
               StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>IconButton(
                 visualDensity:VisualDensity.compact,
                 onPressed:()=>snapshot.data==true?unawaited(p.pause()):unawaited(p.play().catchError((Object _){})),
-                icon:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:const Color(0xFFC6AEFF),size:27))),
+                icon:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:const Color(0xFF83E7D3),size:27))),
             ]))),
           ),
           NavigationBar(
-            backgroundColor:const Color(0xFF15131B),surfaceTintColor:Colors.transparent,
-            indicatorColor:const Color(0xFF3A2B55),height:68,
+            backgroundColor:const Color(0xFF0D1721),surfaceTintColor:Colors.transparent,
+            indicatorColor:const Color(0xFF245B5A),height:68,
             selectedIndex:_tab,
             onDestinationSelected:_opening||_busy||_bulk?null:(v)async{
               if(v==2){await p.stop();if(!mounted)return;}
@@ -778,8 +778,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       padding:const EdgeInsets.all(15),
       decoration:BoxDecoration(
         gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,
-          colors:[Color(0xFF392653),Color(0xFF211B2D),Color(0xFF191720)]),
-        borderRadius:BorderRadius.circular(24),border:Border.all(color:const Color(0xFF68518B).withValues(alpha:.65))),
+          colors:[Color(0xFF174A4C),Color(0xFF1A2938),Color(0xFF151B29)]),
+        borderRadius:BorderRadius.circular(24),border:Border.all(color:const Color(0xFF5DABA0).withValues(alpha:.5))),
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
           const Icon(Icons.equalizer_rounded,color:Color(0xFFC5AEFF),size:18),
@@ -825,8 +825,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
               if(snapshot.data==true){unawaited(p.pause());}
               else{unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));}
             },
-            icon:Container(width:48,height:48,decoration:const BoxDecoration(color:Color(0xFFB99CFF),shape:BoxShape.circle),
-              child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:Color(0xFF21172F),size:29)))),
+            icon:Container(width:48,height:48,decoration:const BoxDecoration(color:Color(0xFF83E7D3),shape:BoxShape.circle),
+              child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:Color(0xFF10252B),size:29)))),
           IconButton(onPressed:_opening?null:()=>unawaited(p.seek(p.position+const Duration(seconds:15))),
             icon:const Icon(Icons.skip_next_rounded,color:Colors.white70)),
         ]),
@@ -860,16 +860,16 @@ class _MusicNowPlayingPageState extends State<_MusicNowPlayingPage>{
   Widget build(BuildContext context){
     final p=widget.player;
     return Scaffold(
-      backgroundColor:const Color(0xFF0D0C12),
-      appBar:AppBar(backgroundColor:const Color(0xFF0D0C12),foregroundColor:Colors.white,
+      backgroundColor:const Color(0xFF080A12),
+      appBar:AppBar(backgroundColor:const Color(0xFF080A12),foregroundColor:Colors.white,
         title:const Text('NOW PLAYING',style:TextStyle(fontSize:12,letterSpacing:2,fontWeight:FontWeight.w800)),centerTitle:true),
-      body:SafeArea(child:LayoutBuilder(builder:(context,constraints){
+      body:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xFF174347),Color(0xFF101B28),Color(0xFF080A12)],stops:[0,.42,1])),child:SafeArea(child:LayoutBuilder(builder:(context,constraints){
         final coverSize=(constraints.maxWidth-40).clamp(120.0,340.0).toDouble().clamp(1.0,constraints.maxHeight*.38).toDouble();
         return SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,8,20,18),child:ConstrainedBox(
           constraints:BoxConstraints(minHeight:constraints.maxHeight),child:Column(mainAxisSize:MainAxisSize.min,children:[
             Center(child:Container(width:coverSize,height:coverSize,constraints:BoxConstraints(maxHeight:constraints.maxHeight*.38),
               decoration:BoxDecoration(borderRadius:BorderRadius.circular(24),boxShadow:[BoxShadow(
-                color:const Color(0xFF9A75F5).withValues(alpha:.18),blurRadius:35,spreadRadius:2)]),
+                color:const Color(0xFF65D6C2).withValues(alpha:.2),blurRadius:35,spreadRadius:2)]),
               child:ClipRRect(borderRadius:BorderRadius.circular(24),child:widget.cover(coverSize)))),
             const SizedBox(height:20),
             StreamBuilder<SequenceState?>(stream:p.sequenceStateStream,builder:(context,snapshot){
@@ -903,8 +903,8 @@ class _MusicNowPlayingPageState extends State<_MusicNowPlayingPage>{
                 icon:const Icon(Icons.skip_previous_rounded,color:Colors.white,size:32)),
               StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>IconButton(
                 tooltip:snapshot.data==true?'Pause':'Play',onPressed:()=>unawaited(snapshot.data==true?p.pause():p.play()),
-                icon:Container(width:62,height:62,decoration:const BoxDecoration(color:Color(0xFFB99CFF),shape:BoxShape.circle),
-                  child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:Color(0xFF21172F),size:36)))),
+                icon:Container(width:62,height:62,decoration:const BoxDecoration(color:Color(0xFF83E7D3),shape:BoxShape.circle),
+                  child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:Color(0xFF10252B),size:36)))),
               IconButton(tooltip:'Next',onPressed:p.hasNext?()=>unawaited(p.seekToNext()):null,
                 icon:const Icon(Icons.skip_next_rounded,color:Colors.white,size:32)),
             ]),
@@ -923,7 +923,7 @@ class _MusicNowPlayingPageState extends State<_MusicNowPlayingPage>{
             const SizedBox(height:12),
             const Text('Z MUSIC',style:TextStyle(color:Color(0xFF806DA2),fontSize:10,fontWeight:FontWeight.w800,letterSpacing:2)),
           ])));
-      })),
+      }))),
     );
   }
 }
@@ -932,8 +932,8 @@ class _ModeButton extends StatelessWidget{
   final IconData icon;final String label;final bool active;final VoidCallback onTap;
   @override
   Widget build(BuildContext context)=>TextButton.icon(onPressed:onTap,
-    icon:Icon(icon,color:active?const Color(0xFFC3ADFF):Colors.white54),
-    label:Text(label,style:TextStyle(color:active?const Color(0xFFC3ADFF):Colors.white54)));
+    icon:Icon(icon,color:active?const Color(0xFF83E7D3):Colors.white54),
+    label:Text(label,style:TextStyle(color:active?const Color(0xFF83E7D3):Colors.white54)));
 }
 
 class _RemoteCover extends StatefulWidget{
