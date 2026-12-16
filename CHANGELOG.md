@@ -62,3 +62,11 @@ Earlier remote features: Vault, Music, Notes, Games, YT, Send, Chat, Settings, d
 - Confirmed the iOS CI plist patch includes the `audio` background mode, required for background audio.
 - Kept `MediaItem` metadata on queued audio sources so iOS can expose track metadata and transport controls.
 - Playback queues expose previous/next actions; shuffle and repeat remain managed by the shared just_audio player.
+
+## Music player responsiveness and layout fixes
+- Removed the redundant explicit stop before replacing the active audio source and parallelized cached-file checks to reduce song-selection delay.
+- Added stale-request protection while preparing a new queue.
+- Made the complete mini-player surface open the full Now Playing screen.
+- Added additional scroll clearance so the final library/download rows remain reachable above the mini-player and navigation bar.
+- Reworked Now Playing into an adaptive, scrollable layout with a height-constrained artwork panel and wrapping mode controls.
+- Bound Now Playing title/artist/album metadata to the active queue item and corrected previous/next actions to navigate the queue.
