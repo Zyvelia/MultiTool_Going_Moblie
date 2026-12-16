@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""One-shot Info.plist patches for the mobile app (CI scaffolds ios/ each run)."""
+"""Info.plist patches for the mobile app (CI scaffolds ios/ each run).
+
+The audio background mode is required for iOS Lock Screen and Control Center
+media controls to remain active while the app is backgrounded.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -58,6 +62,9 @@ def main() -> None:
     )
 
     config = plistlib.loads(text.encode("utf-8"))
+    background_modes = config.setdefault("UIBackgroundModes", [])
+    if "audio" not in background_modes:
+        background_modes.append("audio")
     config["FlutterDeepLinkingEnabled"] = False
     config.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
     url_types = config.setdefault("CFBundleURLTypes", [])

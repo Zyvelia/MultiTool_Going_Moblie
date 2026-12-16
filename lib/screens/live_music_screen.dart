@@ -61,6 +61,9 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   bool _foreground=true,_local=false,_statusBusy=false,_cancel=false;
   int _tab=0,_epoch=0;
   String? _error,_downloadKey;
+  String _filterArtist='',_filterAlbum='',_filterTitle='';
+  bool _shuffle=false;
+  LoopMode _repeatMode=LoopMode.off;
   double _progress=0;
   Timer? _timer;
   LiveServerClient? get api=>widget.client;
@@ -351,16 +354,35 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     ++_epoch;setState((){_opening=true;_error=null;});
     try{
       await p.stop();if(!mounted)return;
-      final art=local?['artPath'];
-      final tag=MediaItem(id:(local?['key'] as String?)??id,title:'${song['title']??'Track'}',
-        artist:'${song['artist']??''}',album:'${song['album']??''}',artUri:art is String?File(art).uri:null);
-      final AudioSource source;
-      if(local!=null){
-        final file=File(local['localPath'] as String);
-        if(!await file.exists())throw const LiveServerException('Downloaded file is missing.');
-        source=Platform.isIOS?AudioSource.uri(file.uri,tag:tag):LocalFileAudioSource(file,local['mime'] as String,tag:tag);
-      }else{source=LiveRangeAudioSource(client!,id,tag:tag);}
-      await p.setAudioSource(source).timeout(const Duration(seconds:30));
+      await activateMusicAudioSession();
+      final candidates=_filtered(offline?_downloads:_songs);
+      final queue=candidates.isEmpty?<Map<String,dynamic>>[song]:candidates;
+      if(!queue.any((x)=>x['id']==song['id']))queue.insert(0,song);
+      final sources=<AudioSource>[];
+      var selectedSourceIndex=0;
+      for(final item in queue){
+        final cached=offline?item:_saved(item);
+        final trackId=item['id'];
+        if(trackId is! String)continue;
+        final art=cached?['artPath'];
+        final tag=MediaItem(id:(cached?['key'] as String?)??trackId,title:'${item['title']??'Track'}',
+          artist:'${item['artist']??''}',album:'${item['album']??''}',artUri:art is String?File(art).uri:null);
+        if(cached!=null){
+          final file=File(cached['localPath'] as String);
+          if(!await file.exists())continue;
+          if(item['id']==song['id'])selectedSourceIndex=sources.length;
+          sources.add(Platform.isIOS?AudioSource.uri(file.uri,tag:tag):LocalFileAudioSource(file,cached['mime'] as String,tag:tag));
+        }else if(client!=null&&_stream&&LiveServerClient.validTrackId(trackId)){
+          if(item['id']==song['id'])selectedSourceIndex=sources.length;
+          sources.add(LiveRangeAudioSource(client,trackId,tag:tag));
+        }
+      }
+      if(sources.isEmpty)throw const LiveServerException('No playable tracks in this selection.');
+      final source=sources.length==1?sources.first:ConcatenatingAudioSource(children:sources);
+      final initialIndex=selectedSourceIndex.clamp(0,sources.length-1);
+      await p.setAudioSource(source,initialIndex:initialIndex).timeout(const Duration(seconds:30));
+      await p.setShuffleModeEnabled(_shuffle);
+      await p.setLoopMode(_repeatMode);
       if(!mounted)return;
       setState((){_current=local??song;_local=local!=null;});
       unawaited(p.play().catchError((Object e){if(mounted)setState(()=>_error=_message(e));}));
@@ -368,6 +390,58 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       try{await p.stop();}catch(_){}
       if(mounted)setState((){_current=null;_error=_message(e);});
     }finally{if(mounted)setState(()=>_opening=false);}
+  }
+  List<Map<String,dynamic>> _filtered(List<Map<String,dynamic>> source){
+    bool has(String value,String query)=>query.trim().isEmpty||value.toLowerCase().contains(query.trim().toLowerCase());
+    return source.where((x)=>has('${x['title']??''}',_filterTitle)&&
+      has('${x['artist']??''}',_filterArtist)&&has('${x['album']??''}',_filterAlbum)).toList();
+  }
+  Future<void> _shufflePlay()async{
+    final source=_filtered(_tab==1?_downloads:_songs);
+    if(source.isEmpty)return;
+    setState(()=>_shuffle=true);
+    await p.setShuffleModeEnabled(true);
+    await _openTrack(source[DateTime.now().microsecondsSinceEpoch%source.length],offline:_tab==1);
+  }
+  Future<void> _openTrack(Map<String,dynamic> song,{required bool offline})async{
+    await _play(song,offline:offline);
+    if(!mounted||_current==null)return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>_MusicNowPlayingPage(
+      player:p,song:_current!,cover:(size)=>_cover(_current!,size:size),
+      onShuffle:(value)async{await p.setShuffleModeEnabled(value);if(mounted)setState(()=>_shuffle=value);},
+      onRepeat:(mode)async{await p.setLoopMode(mode);if(mounted)setState(()=>_repeatMode=mode);},
+      shuffle:_shuffle,repeatMode:_repeatMode,
+    )));
+  }
+  Future<void> _showFilters()async{
+    final title=TextEditingController(text:_filterTitle);
+    final artist=TextEditingController(text:_filterArtist);
+    final album=TextEditingController(text:_filterAlbum);
+    await showModalBottomSheet<void>(context:context,isScrollControlled:true,
+      backgroundColor:const Color(0xFF1A1722),shape:const RoundedRectangleBorder(
+        borderRadius:BorderRadius.vertical(top:Radius.circular(25))),
+      builder:(ctx)=>Padding(padding:EdgeInsets.fromLTRB(20,20,20,20+MediaQuery.of(ctx).viewInsets.bottom),
+        child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[const Expanded(child:Text('Filter music',style:TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.w800))),
+            IconButton(onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close,color:Colors.white70))]),
+          const SizedBox(height:12),
+          for(final field in [('Title',title,Icons.music_note),('Artist',artist,Icons.person_outline),('Album',album,Icons.album_outlined)])
+            Padding(padding:const EdgeInsets.only(bottom:12),child:TextField(controller:field.$2,
+              style:const TextStyle(color:Colors.white),decoration:InputDecoration(
+                labelText:field.$1,labelStyle:const TextStyle(color:Colors.white60),
+                prefixIcon:Icon(field.$3,color:const Color(0xFFBDA6FF)),
+                filled:true,fillColor:const Color(0xFF292432),
+                border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none)))),
+          Row(children:[
+            TextButton(onPressed:(){title.clear();artist.clear();album.clear();},child:const Text('Clear')),
+            const Spacer(),
+            FilledButton(onPressed:(){
+              setState((){_filterTitle=title.text;_filterArtist=artist.text;_filterAlbum=album.text;});
+              Navigator.pop(ctx);
+            },child:const Text('Apply filters')),
+          ]),
+        ])));
+    title.dispose();artist.dispose();album.dispose();
   }
   Future<void> _download(Map<String,dynamic> song)async{
     final client=api,id=song['id'];if(client==null||!_stream||_downloading||id is! String)return;
@@ -408,7 +482,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     final duration=_num(_media?['duration']);
     final position=_num(_media?['position']).clamp(0.0,_num(_media?['duration'])).toDouble();
     final offline=_tab==1;
-    final items=offline?_downloads:(_groupList?_groups:_songs);
+    final rawItems=offline?_downloads:(_groupList?_groups:_songs);
+    final items=_groupList?rawItems:_filtered(rawItems);
     final bytes=_downloads.fold<int>(0,(sum,x)=>sum+(x['bytes'] as int));
     final titles=['Your library','Offline music','PC connection'];
     return Scaffold(
@@ -489,6 +564,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
           if(!offline&&_stream)...[
             Row(children:[
               const Expanded(child:Text('BROWSE MUSIC',style:TextStyle(color:Colors.white,fontSize:14,fontWeight:FontWeight.w800,letterSpacing:1))),
+              IconButton(tooltip:'Filter by title, artist, or album',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFFC3ADFF))),
               if(_total!=null)Text('$_total tracks',style:const TextStyle(color:Colors.white54,fontSize:12)),
             ]),
             const SizedBox(height:10),
@@ -523,9 +599,25 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
                 DropdownMenuItem(value:'duration',child:Text('Longest first'))],
               onChanged:_busy||_opening||_bulk?null:(v){if(v!=null){setState(()=>_sort=v);_load(reset:true);}}),
             const SizedBox(height:8),
-            FilledButton.icon(
-              style:FilledButton.styleFrom(backgroundColor:const Color(0xFF7955C8),foregroundColor:Colors.white,
-                minimumSize:const Size.fromHeight(50),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
+            Row(children:[
+              Expanded(child:FilledButton.icon(
+                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF7955C8),foregroundColor:Colors.white,
+                  minimumSize:const Size.fromHeight(50),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
+                onPressed:_opening||_busy||_filtered(_tab==1?_downloads:_songs).isEmpty?null:_shufflePlay,
+                icon:const Icon(Icons.shuffle_rounded),label:const Text('Shuffle play'))),
+              const SizedBox(width:9),
+              Expanded(child:OutlinedButton.icon(
+                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFFC7B2FF),
+                  minimumSize:const Size.fromHeight(50),side:const BorderSide(color:Color(0xFF69518A)),
+                  shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
+                onPressed:_opening||_busy||_filtered(_tab==1?_downloads:_songs).isEmpty
+                  ?null:()=>_openTrack(_filtered(_tab==1?_downloads:_songs).first,offline:_tab==1),
+                icon:const Icon(Icons.play_arrow_rounded),label:const Text('Play all'))),
+            ]),
+            const SizedBox(height:9),
+            FilledButton.tonalIcon(
+              style:FilledButton.styleFrom(foregroundColor:Colors.white,backgroundColor:const Color(0xFF292334),
+                minimumSize:const Size.fromHeight(46),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),
               onPressed:_downloading||_busy||_opening?null:()=>_downloadMatching(entireLibrary:true),
               icon:const Icon(Icons.download_for_offline_rounded),label:const Text('Download entire library')),
             Align(alignment:Alignment.center,child:TextButton.icon(
@@ -548,9 +640,21 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
           if(offline)...[
             Row(children:[
               const Expanded(child:Text('SAVED ON THIS DEVICE',style:TextStyle(color:Colors.white,fontSize:13,fontWeight:FontWeight.w800,letterSpacing:1))),
-              Text('${_downloads.length} tracks',style:const TextStyle(color:Colors.white54,fontSize:12)),
+              Text('${items.length} shown',style:const TextStyle(color:Colors.white54,fontSize:12)),
+              IconButton(tooltip:'Filter downloads',onPressed:_showFilters,icon:const Icon(Icons.tune_rounded,color:Color(0xFFC3ADFF))),
             ]),
             const SizedBox(height:10),
+            Row(children:[
+              Expanded(child:FilledButton.icon(
+                style:FilledButton.styleFrom(backgroundColor:const Color(0xFF7955C8),foregroundColor:Colors.white),
+                onPressed:items.isEmpty?null:()=>_shufflePlay(),
+                icon:const Icon(Icons.shuffle_rounded),label:const Text('Shuffle downloads'))),
+              const SizedBox(width:8),
+              Expanded(child:OutlinedButton.icon(
+                style:OutlinedButton.styleFrom(foregroundColor:const Color(0xFFC7B2FF)),
+                onPressed:items.isEmpty?null:()=>_openTrack(items.first,offline:true),
+                icon:const Icon(Icons.play_arrow_rounded),label:const Text('Play downloads'))),
+            ]),
           ],
           if(_tab==2&&_media==null)const Padding(padding:EdgeInsets.all(16),child:Text('Connect to a paired PC to control desktop playback.',style:TextStyle(color:Colors.white60))),
         ])),
@@ -582,7 +686,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
                 subtitle:Padding(padding:const EdgeInsets.only(top:4),child:Text(
                   '${song['artist']??'Unknown artist'} · ${song['album']??'Unknown album'}${song['legacyId'] is int?' · Previous download':''}',
                   maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white54,fontSize:11))),
-                enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_play(song,offline:offline),
+                enabled:!_opening&&!_busy&&(_tab!=2||_control),onTap:()=>_openTrack(song,offline:offline),
                 trailing:offline?IconButton(tooltip:'Remove download',onPressed:_downloading?null:()=>_remove(song),
                   icon:const Icon(Icons.delete_outline_rounded,color:Colors.white54)):
                   _playlistEdit?_trackActions(song):_saved(song)!=null
@@ -717,6 +821,99 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   }
 
 }
+class _MusicNowPlayingPage extends StatefulWidget{
+  const _MusicNowPlayingPage({required this.player,required this.song,required this.cover,
+    required this.onShuffle,required this.onRepeat,required this.shuffle,required this.repeatMode});
+  final AudioPlayer player;
+  final Map<String,dynamic> song;
+  final Widget Function(double size) cover;
+  final Future<void> Function(bool value) onShuffle;
+  final Future<void> Function(LoopMode mode) onRepeat;
+  final bool shuffle;
+  final LoopMode repeatMode;
+  @override
+  State<_MusicNowPlayingPage> createState()=>_MusicNowPlayingPageState();
+}
+class _MusicNowPlayingPageState extends State<_MusicNowPlayingPage>{
+  bool _shuffle=false;
+  LoopMode _repeat=LoopMode.off;
+  @override
+  void initState(){super.initState();_shuffle=widget.shuffle;_repeat=widget.repeatMode;}
+  String _time(Duration d)=>'${d.inMinutes}:${(d.inSeconds%60).toString().padLeft(2,'0')}';
+  @override
+  Widget build(BuildContext context){
+    final p=widget.player;
+    return Scaffold(
+      backgroundColor:const Color(0xFF0D0C12),
+      appBar:AppBar(backgroundColor:const Color(0xFF0D0C12),foregroundColor:Colors.white,
+        title:const Text('NOW PLAYING',style:TextStyle(fontSize:12,letterSpacing:2,fontWeight:FontWeight.w800)),
+        centerTitle:true),
+      body:SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(24,12,24,24),child:Column(children:[
+        const Spacer(),
+        Container(width:double.infinity,decoration:BoxDecoration(
+          borderRadius:BorderRadius.circular(28),boxShadow:[BoxShadow(color:const Color(0xFF9A75F5).withValues(alpha:.18),blurRadius:45,spreadRadius:3)]),
+          child:ClipRRect(borderRadius:BorderRadius.circular(28),child:AspectRatio(aspectRatio:1,child:widget.cover(340)))),
+        const SizedBox(height:30),
+        Align(alignment:Alignment.centerLeft,child:Text('${widget.song['title']??'Track'}',
+          maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.w800))),
+        const SizedBox(height:7),
+        Align(alignment:Alignment.centerLeft,child:Text('${widget.song['artist']??'Unknown artist'} · ${widget.song['album']??'Unknown album'}',
+          maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white60,fontSize:14))),
+        const SizedBox(height:24),
+        StreamBuilder<Duration>(stream:p.positionStream,builder:(context,snapshot){
+          final duration=p.duration??Duration.zero;
+          final position=snapshot.data??Duration.zero;
+          final max=duration.inMilliseconds.toDouble();
+          final value=position.inMilliseconds.toDouble().clamp(0.0,max>0?max:1.0);
+          return Column(children:[
+            Slider(value:value,max:max>0?max:1,activeColor:const Color(0xFFC0A6FF),
+              inactiveColor:Colors.white12,onChanged:max<=0?null:(v)=>p.seek(Duration(milliseconds:v.round()))),
+            Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+              Text(_time(position),style:const TextStyle(color:Colors.white54,fontSize:11)),
+              Text(_time(duration),style:const TextStyle(color:Colors.white54,fontSize:11)),
+            ]),
+          ]);
+        }),
+        const SizedBox(height:8),
+        Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
+          IconButton(tooltip:'Previous',onPressed:()=>p.hasPrevious?p.seekToPrevious():p.seek(Duration.zero),
+            icon:const Icon(Icons.skip_previous_rounded,color:Colors.white,size:34)),
+          StreamBuilder<bool>(stream:p.playingStream,builder:(context,snapshot)=>IconButton(
+            tooltip:snapshot.data==true?'Pause':'Play',onPressed:(){
+              if(snapshot.data==true){p.pause();}else{p.play();}
+            },icon:Container(width:68,height:68,decoration:const BoxDecoration(
+              color:Color(0xFFB99CFF),shape:BoxShape.circle),
+              child:Icon(snapshot.data==true?Icons.pause_rounded:Icons.play_arrow_rounded,color:Color(0xFF21172F),size:40)))),
+          IconButton(tooltip:'Next',onPressed:()=>p.hasNext?p.seekToNext():null,
+            icon:const Icon(Icons.skip_next_rounded,color:Colors.white,size:34)),
+        ]),
+        const SizedBox(height:22),
+        Row(mainAxisAlignment:MainAxisAlignment.spaceAround,children:[
+          _ModeButton(icon:Icons.shuffle_rounded,label:'Shuffle',active:_shuffle,onTap:()async{
+            final next=!_shuffle;setState(()=>_shuffle=next);await widget.onShuffle(next);
+          }),
+          _ModeButton(icon:_repeat==LoopMode.one?Icons.repeat_one_rounded:Icons.repeat_rounded,
+            label:_repeat==LoopMode.off?'Repeat off':_repeat==LoopMode.one?'Repeat one':'Repeat all',
+            active:_repeat!=LoopMode.off,onTap:()async{
+              final next=_repeat==LoopMode.off?LoopMode.all:_repeat==LoopMode.all?LoopMode.one:LoopMode.off;
+              setState(()=>_repeat=next);await widget.onRepeat(next);
+            }),
+        ]),
+        const Spacer(),
+        const Text('Z MUSIC',style:TextStyle(color:Color(0xFF806DA2),fontSize:10,fontWeight:FontWeight.w800,letterSpacing:2)),
+      ]))),
+    );
+  }
+}
+class _ModeButton extends StatelessWidget{
+  const _ModeButton({required this.icon,required this.label,required this.active,required this.onTap});
+  final IconData icon;final String label;final bool active;final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context)=>TextButton.icon(onPressed:onTap,
+    icon:Icon(icon,color:active?const Color(0xFFC3ADFF):Colors.white54),
+    label:Text(label,style:TextStyle(color:active?const Color(0xFFC3ADFF):Colors.white54)));
+}
+
 class _RemoteCover extends StatefulWidget{
   const _RemoteCover({super.key,required this.load,required this.size});
   final Future<Uint8List?> Function() load;

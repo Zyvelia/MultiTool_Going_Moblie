@@ -44,3 +44,21 @@
 ## 2.6.0+3
 
 Earlier remote features: Vault, Music, Notes, Games, YT, Send, Chat, Settings, device pairing, offline music cache.
+
+
+## Music player interaction update
+
+- Added title, artist, and album filters for the music library and offline downloads.
+- Track selection opens a dedicated full-screen Now Playing view.
+- Added queue-based shuffle playback and Play All / Shuffle Play actions.
+- Added shuffle, repeat all, and repeat one playback modes.
+- Added previous/next queue navigation and full-screen seek controls.
+
+
+## iOS Control Center and Lock Screen playback
+
+- Configured the shared audio session for music playback on iOS.
+- Added explicit audio-session activation immediately before music playback.
+- Confirmed the iOS CI plist patch includes the `audio` background mode, required for background audio.
+- Kept `MediaItem` metadata on queued audio sources so iOS can expose track metadata and transport controls.
+- Playback queues expose previous/next actions; shuffle and repeat remain managed by the shared just_audio player.
