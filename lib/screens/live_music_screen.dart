@@ -60,6 +60,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
   bool _stream=false,_control=false,_artwork=false,_busy=false,_more=false,_opening=false;
   bool _foreground=true,_local=false,_statusBusy=false,_cancel=false;
   int _tab=0,_epoch=0;
+  Future<void>? _audioWarmup;
   String? _error,_downloadKey;
   String _filterArtist='',_filterAlbum='',_filterTitle='';
   bool _shuffle=false;
@@ -73,6 +74,8 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     super.initState();WidgetsBinding.instance.addObserver(this);
     if(api==null)_tab=1;
     _scroll.addListener(_nearEnd);
+    // Warm the audio session while the library loads, not after the first tap.
+    _audioWarmup=activateMusicAudioSession().catchError((Object e){debugPrint('Audio session warm-up failed: $e');});
     unawaited(_refreshCache());unawaited(_load(reset:true));
     _timer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_status()));
   }
@@ -355,7 +358,7 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
     try{
       // Replacing the source stops the previous item; an explicit stop adds latency
       // and can interrupt the new selection on slower devices.
-      await activateMusicAudioSession();
+      await (_audioWarmup??=activateMusicAudioSession());
       final candidates=_filtered(offline?_downloads:_songs);
       final queue=List<Map<String,dynamic>>.of(candidates.isEmpty?<Map<String,dynamic>>[song]:candidates);
       if(!queue.any((x)=>x['id']==song['id']))queue.insert(0,song);
@@ -389,7 +392,9 @@ class _LiveMusicScreenState extends State<LiveMusicScreen> with WidgetsBindingOb
       if(sources.isEmpty)throw const LiveServerException('No playable tracks in this selection.');
       final source=sources.length==1?sources.first:ConcatenatingAudioSource(children:sources);
       final initialIndex=selectedSourceIndex.clamp(0,sources.length-1);
-      await p.setAudioSource(source,initialIndex:initialIndex, preload:true).timeout(const Duration(seconds:30));
+      // Attach the queue without waiting for the first network buffer. Playback
+      // starts immediately below and loads audio asynchronously.
+      await p.setAudioSource(source,initialIndex:initialIndex, preload:false).timeout(const Duration(seconds:30));
       if(playEpoch!=_epoch||!mounted)return;
       await p.setShuffleModeEnabled(_shuffle);
       await p.setLoopMode(_repeatMode);
